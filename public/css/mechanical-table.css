@@ -1162,13 +1162,13 @@
   height: calc(100% + var(--chip-headroom) + var(--chip-bottom-room));
 }
 #gameStage:has(.mechanical-chip-reserve:not([hidden])) .mechanical-chips {
-  --chip-right-room: calc((var(--mechanical-stage-width) - var(--mechanical-table-width)) / 2 + 10px);
+  --chip-right-room: calc((var(--mechanical-stage-width) - var(--mechanical-table-width)) / 2 + 10px + var(--reserve-extension, 0px));
   --chip-bottom-room: calc(var(--mechanical-stage-height) - var(--mechanical-table-top) - var(--mechanical-table-height) + 10px);
 }
 .mechanical-chip-reserve {
   position: absolute;
   left: calc(50% + var(--mechanical-desk-width) / 2 + 22px);
-  right: 20px;
+  right: calc(20px - var(--reserve-extension, 0px));
   bottom: 8px;
   height: 168px;
   pointer-events: none;

@@ -22,6 +22,12 @@ const MechanicalTable = (() => {
     [0, 0, 1.7], [-26, -6, 1.1], [25, -9, 1.08], [-14, 16, .75], [15, 14, .81],
     [5, -24, .94], [-39, 10, .61], [39, 8, .65], [-25, -22, .59], [29, -22, .63],
   ];
+  const RESERVE_POSITIONS = [
+    [0, -13], [-.18, 4], [.21, -2], [-.14, -29], [.08, 17],
+    [.34, -23], [-.37, -17], [-.33, 20], [.39, 14], [.49, -5],
+    [-.52, 1], [.59, -19], [.56, 18], [-.57, -20], [-.64, 18],
+    [.73, 4], [-.77, -4], [.75, -14], [-.85, 13], [.91, 14], [-.97, -7], [.98, -6],
+  ];
   const currency = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 12 });
   const signedCurrency = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 12, signDisplay: "exceptZero" });
   const canvas = $("mechanicalChips");
@@ -427,6 +433,9 @@ const MechanicalTable = (() => {
     }
     // Keep the coordinate transform invertible if the viewport collapses completely.
     stageScale = Math.max(.001, scale);
+    const rightSpare = (usableWidth / 2 - shiftX) / stageScale - width / 2;
+    const reserveExtension = Math.min(200, Math.max(0, rightSpare));
+    stage.style.setProperty("--reserve-extension", `${reserveExtension}px`);
     stage.style.setProperty("--stage-shift-x", `${shiftX}px`);
     stage.style.setProperty("--stage-bottom", `${bottom}px`);
     stage.style.setProperty("--stage-scale", stageScale);
@@ -489,7 +498,13 @@ const MechanicalTable = (() => {
     if (reserve.hidden) reserveAnchor = null;
     else {
       const pocket = stageBox(reserve);
-      reserveAnchor = { x: pocket.left + pocket.width / 2 - left, y: pocket.bottom - top - 39 };
+      reserveAnchor = { x: pocket.left + pocket.width / 2 - left, y: pocket.bottom - top - 49 };
+      const pocketWidth = Math.round(pocket.width);
+      if (reserveStock.width !== pocketWidth) {
+        reserveStock.width = pocketWidth;
+        reserveStock.inventory = layoutReservePiles(reserveStock.runs, pocketWidth);
+        chipsDirty = true;
+      }
     }
     const ratio = Math.min(2, devicePixelRatio || 1);
     const pixelsWide = Math.round(canvas.clientWidth * ratio), pixelsHigh = Math.round(canvas.clientHeight * ratio);
@@ -1195,13 +1210,49 @@ const MechanicalTable = (() => {
     }
     if (reserveStock && counts.every((count, index) => count === reserveStock.counts[index])) return;
     const amount = counts.reduce((total, count, index) => total + count * DENOMINATIONS[index][0], 0);
-    const inventory = chipInventory(counts, amount, { scale: 1, height: 74, direction: 1 });
-    for (const part of [...inventory.piles, ...inventory.chips]) part.x *= 1.35;
-    reserveStock = { counts, inventory };
+    const runs = DENOMINATIONS.flatMap(([value], index) => counts[index] ? [{ value, count: counts[index] }] : []);
+    const description = runs.map(({ value, count }) => `${value} × ${currency.format(count)}`).join(" · ");
+    reserveStock = { counts, runs };
     const formatted = currency.format(amount);
     reserveAmount.textContent = formatted;
-    reserve.setAttribute("aria-label", `我的筹码 ${formatted}${inventory.description ? "，" + inventory.description : ""}`);
+    reserve.setAttribute("aria-label", `我的筹码 ${formatted}${description ? "，" + description : ""}`);
     chipsDirty = true;
+  }
+
+  function layoutReservePiles(runs, width) {
+    const columns = Math.max(3, Math.floor((width - 60) / 41) + 1);
+    const pilesPerRun = runs.map(() => 1);
+    const desired = Math.min(columns * 2, RESERVE_POSITIONS.length,
+      runs.reduce((total, { count }) => total + Math.ceil(count / 10), 0));
+    // Split the largest stacks first. Each denomination keeps at least one visible stack.
+    for (let total = runs.length; total < desired; total++) {
+      let next = 0;
+      for (let i = 1; i < runs.length; i++) {
+        if (runs[i].count / pilesPerRun[i] > runs[next].count / pilesPerRun[next]) next = i;
+      }
+      pilesPerRun[next]++;
+    }
+    const stacks = runs.flatMap(({ value, count }, index) => {
+      const total = pilesPerRun[index];
+      let remaining = count;
+      return Array.from({ length: total }, (_, stack) => {
+        const slots = total - stack;
+        const variation = [-2, 1, 2, -1][stack % 4];
+        const height = Math.min(remaining - slots + 1, Math.max(1, Math.round(remaining / slots) + variation));
+        const size = slots === 1 ? remaining : height;
+        remaining -= size;
+        return Array(size).fill(value);
+      });
+    });
+    stacks.sort((a, b) => b.length - a.length);
+    const halfWidth = Math.min(178, (width - 56) / 2);
+    const piles = stacks.map((values, index) => {
+      const [offset, depth] = RESERVE_POSITIONS[index];
+      const rise = 66 - Math.abs(offset) * 43 - Math.max(0, depth) * .7;
+      return buildPile(values, index, offset * halfWidth, depth, rise);
+    });
+    piles.sort((a, b) => a.y - b.y);
+    return { piles, chips: piles.flatMap(pile => pile.chips) };
   }
 
   function layoutWagerPiles(runs, count, { scale, height, direction }) {
@@ -1250,20 +1301,26 @@ const MechanicalTable = (() => {
       const row = few && count <= 3;
       const x = row ? (index - (count - 1) / 2) * 32 : baseX * 1.14;
       const y = row ? (index % 2) * 3 : baseY;
-      const steps = Math.max(1, height - 1);
-      const lean = Math.sin(index * 2.7 + .9) * .48 * Math.min(1, 24 / steps);
-      const rise = Math.min(5, maxRise / steps);
-      const wobble = Math.min(.65, rise * .3);
-      const chips = Array.from({ length: height }, (_, level) => ({
-        value: values[chipIndex++],
-        x: x + level * lean + Math.sin(level * 1.8 + index) * 1.1,
-        y: y - level * rise + Math.sin(level * 2.1 + index) * wobble,
-        angle: Math.sin(level * 1.4 + index * 3) * .065,
-      }));
-      return { x, y, chips };
+      const start = chipIndex;
+      chipIndex += height;
+      return buildPile(values.slice(start, chipIndex), index, x, y, maxRise);
     });
     piles.sort((a, b) => a.y - b.y);
     return { piles, chips: piles.flatMap(pile => pile.chips) };
+  }
+
+  function buildPile(values, index, x, y, maxRise) {
+    const steps = Math.max(1, values.length - 1);
+    const lean = Math.sin(index * 2.7 + .9) * .48 * Math.min(1, 24 / steps);
+    const rise = Math.min(5, maxRise / steps);
+    const wobble = Math.min(.65, rise * .3);
+    const chips = values.map((value, level) => ({
+      value,
+      x: x + level * lean + Math.sin(level * 1.8 + index) * 1.1,
+      y: y - level * rise + Math.sin(level * 2.1 + index) * wobble,
+      angle: Math.sin(level * 1.4 + index * 3) * .065,
+    }));
+    return { x, y, chips };
   }
 
   function layoutPotPiles(runs, count) {
@@ -1343,7 +1400,7 @@ const MechanicalTable = (() => {
     const sources = matchChipSources(group, old ? [old] : []);
     const local = group.id === Net.playerId && reserveAnchor;
     const stockByValue = new Map();
-    if (local && previousStock) {
+    if (local && previousStock?.inventory) {
       const chipsByHeight = [...previousStock.inventory.chips].sort((a, b) => b.y - a.y);
       for (const chip of chipsByHeight) {
         if (!stockByValue.has(chip.value)) stockByValue.set(chip.value, []);
