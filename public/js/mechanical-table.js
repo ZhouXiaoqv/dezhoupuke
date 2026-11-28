@@ -23,7 +23,7 @@ const MechanicalTable = (() => {
     [5, -24, .94], [-39, 10, .61], [39, 8, .65], [-25, -22, .59], [29, -22, .63],
   ];
   const RESERVE_POSITIONS = [
-    [0, -13], [-.18, 4], [.21, -2], [-.14, -29], [.08, 17],
+    [0, -13], [-.22, 4], [.23, 2], [-.14, -29], [.025, 17],
     [.34, -23], [-.37, -17], [-.33, 20], [.39, 14], [.49, -5],
     [-.52, 1], [.59, -19], [.56, 18], [-.57, -20], [-.64, 18],
     [.73, 4], [-.77, -4], [.75, -14], [-.85, 13], [.91, 14], [-.97, -7], [.98, -6],
@@ -1245,11 +1245,12 @@ const MechanicalTable = (() => {
       });
     });
     stacks.sort((a, b) => b.length - a.length);
-    const halfWidth = Math.min(178, (width - 56) / 2);
+    // Let adjacent faces overlap. The forward stacks fill gaps between the taller ones.
+    const halfWidth = Math.min(118, (width - 56) * .35);
     const piles = stacks.map((values, index) => {
       const [offset, depth] = RESERVE_POSITIONS[index];
       const rise = 66 - Math.abs(offset) * 43 - Math.max(0, depth) * .7;
-      return buildPile(values, index, offset * halfWidth, depth, rise);
+      return buildPile(values, index, offset * halfWidth, depth * .78, rise);
     });
     piles.sort((a, b) => a.y - b.y);
     return { piles, chips: piles.flatMap(pile => pile.chips) };
