@@ -117,8 +117,6 @@
   text-align: center;
   pointer-events: none;
 }
-/* Keep the footprint available to the stage fitter between hands. */
-.mechanical-table .mechanical-strength[hidden] { visibility: hidden; }
 .mechanical-strength-cap {
   position: relative;
   z-index: 2;

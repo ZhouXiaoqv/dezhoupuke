@@ -646,8 +646,7 @@ const MechanicalTable = (() => {
     if (strengthRank < 0) return;
     clearTimeout(strengthTimer);
     strengthRank = -1;
-    strength.hidden = true;
-    strength.removeAttribute("aria-label");
+    strength.setAttribute("aria-label", "手牌强度，暂无手牌");
     setStrengthLevel(0);
     strengthFlaps.forEach(flip => flip("", false));
   }
@@ -665,11 +664,11 @@ const MechanicalTable = (() => {
     clearTimeout(strengthTimer);
     const level = Math.min(rank + 1, 9);
     const lettered = HAND_NAMES[Math.min(rank, 8)];
+    const firstLetter = strengthFlaps.length - lettered.length;
     strengthRank = rank;
-    strength.hidden = false;
     strength.setAttribute("aria-label", `手牌强度 ${HAND_NAMES[rank]} ${level}/9`);
     strengthFlaps.forEach((flip, index) => {
-      const glyph = lettered[index] ?? "";
+      const glyph = lettered[index - firstLetter] ?? "";
       if (glyph !== strengthWindows.children[index].getAttribute("aria-label") || !animate) {
         flip(glyph, animate);
       }
