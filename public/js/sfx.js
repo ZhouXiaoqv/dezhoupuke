@@ -156,10 +156,11 @@ const SFX = (() => {
       strike(c, "clay", .10, 1.10, c.currentTime + .016);
     },
     potImpact(progress, final, lag) {
-      if (lag > 75) return;
+      if (!final && lag > 75) return;
       const c = enabled && ensureCtx();
       if (c?.state !== "running") return;
       const gap = c.currentTime - lastPotHit;
+      if (!final && gap < .022 && document.documentElement.classList.contains("mobile-table-device")) return;
       const start = Math.max(c.currentTime, lastPotHit + .006);
       lastPotHit = start;
       strike(c, "clay", gap > .027 ? .20 : .086, 1.03 + .24 * progress, start);

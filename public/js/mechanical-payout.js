@@ -1,8 +1,17 @@
 // The visual inventory belongs to the table. Payouts reuse those chip objects
 // and use the server's transfers only to route them and advance the balances.
+const payoutEase = (() => {
+  const curve = MechanicalArmMotion.easing([0.4, 0, 0.85, 0.2]);
+  const steps = 512;
+  const samples = Float64Array.from({ length: steps + 1 }, (_, index) => curve(index / steps));
+  return progress => {
+    const step = progress * steps;
+    const index = Math.floor(step);
+    return index === steps ? 1 : samples[index] + (samples[index + 1] - samples[index]) * (step - index);
+  };
+})();
+
 function createMechanicalPayout(targets, sourcePiles, start, denominations) {
-  const { easing, interpolate } = MechanicalArmMotion;
-  const accelerate = easing([0.4, 0, 0.85, 0.2]);
   const piles = sourcePiles.map(pile => ({ ...pile, chips: pile.chips.slice() }));
   const radius = pile => pile.x ** 2 + pile.y ** 2;
   const particles = piles.slice().sort((a, b) => radius(b) - radius(a)).flatMap(pile =>
@@ -60,8 +69,10 @@ function createMechanicalPayout(targets, sourcePiles, start, denominations) {
     particle.launch = launch;
     particle.arrival = launch + duration;
     particle.scatterTime = 86 - 38 * progress;
-    particle.theta = Math.random() * Math.PI * 2;
-    particle.reach = 14 + Math.random() * 27;
+    const theta = Math.random() * Math.PI * 2;
+    const reach = 14 + Math.random() * 27;
+    particle.scatterX = Math.cos(theta) * reach;
+    particle.scatterY = Math.sin(theta) * reach * .57 - 11;
     particle.curve = (Math.random() < .5 ? -1 : 1) * (24 + Math.random() * 68);
     if (index < gaps.length) launch += warmup[index] + (gaps[index] - warmup[index]) * pace;
 
@@ -70,6 +81,16 @@ function createMechanicalPayout(targets, sourcePiles, start, denominations) {
     const amount = account.target.amount;
     const share = amount * account.landed / account.value;
     particle.credit = particle.final ? amount : Math.max(0, Math.min(Math.ceil(amount) - 1, Math.ceil(share - 1e-9)));
+  }
+
+  function flightPath(flight, dx, dy) {
+    if (flight.path?.dx === dx && flight.path.dy === dy) return flight.path;
+    const bend = flight.curve / Math.max(1, Math.hypot(dx, dy));
+    const x1 = dx * .16 - dy * bend, y1 = dy * .16 + dx * bend;
+    const x2 = dx * .76 - dy * bend * .32, y2 = dy * .76 + dx * bend * .32;
+    // Cubic Bézier coefficients relative to the lifted chip, reused until its destination moves.
+    return flight.path = { dx, dy, ax: 3 * x1, ay: 3 * y1, bx: 3 * (x2 - 2 * x1), by: 3 * (y2 - 2 * y1),
+      cx: dx + 3 * (x1 - x2), cy: dy + 3 * (y1 - y2) };
   }
 
   let launched = 0, arrived = 0;
@@ -82,31 +103,24 @@ function createMechanicalPayout(targets, sourcePiles, start, denominations) {
       const previous = impacts.get(account.target);
       impacts.set(account.target, { credit, final, hits: (previous?.hits ?? 0) + 1 });
     }
-    const anchors = new Map(targets.map(target => [target, targetAt(target)]));
+    for (const account of accounts) account.anchor = targetAt(account.target) || origin;
     for (let index = arrived; index < launched; index++) {
       const flight = particles[index];
-      const { chip, account, curve, scatterTime } = flight;
+      const { chip, account, curve, scatterTime, scatterX, scatterY } = flight;
       const elapsed = now - flight.launch;
-      const from = { x: origin.x + chip.x, y: origin.y + chip.y };
-      const target = anchors.get(account.target) || origin;
-      const scatter = { x: Math.cos(flight.theta) * flight.reach, y: Math.sin(flight.theta) * flight.reach * .57 };
-      const lifted = { x: from.x + scatter.x, y: from.y + scatter.y - 11 };
+      const fromX = origin.x + chip.x, fromY = origin.y + chip.y;
       if (elapsed < scatterTime) {
         const burst = elapsed / scatterTime;
         const t = 1 - (1 - burst) ** 2;
-        drawChip({ x: from.x + scatter.x * t, y: from.y + scatter.y * t - 11 * t - 7 * Math.sin(Math.PI * burst) },
+        drawChip({ x: fromX + scatterX * t, y: fromY + scatterY * t - 7 * Math.sin(Math.PI * burst) },
           chip.value, chip.angle + burst * .15, chip.scale);
         continue;
       }
       const progress = (elapsed - scatterTime) / (flight.arrival - flight.launch - scatterTime);
-      const dx = target.x - lifted.x, dy = target.y - lifted.y;
-      const length = Math.max(1, Math.hypot(dx, dy));
-      const curveX = -dy / length * curve, curveY = dx / length * curve;
-      const controls = [
-        { x: lifted.x + dx * .16 + curveX, y: lifted.y + dy * .16 + curveY },
-        { x: target.x - dx * .24 + curveX * .32, y: target.y - dy * .24 + curveY * .32 },
-      ];
-      drawChip(interpolate(lifted, target, accelerate(progress), controls), chip.value,
+      const t = payoutEase(progress);
+      const x = fromX + scatterX, y = fromY + scatterY;
+      const path = flightPath(flight, account.anchor.x - x, account.anchor.y - y);
+      drawChip({ x: x + t * (path.ax + t * (path.bx + t * path.cx)), y: y + t * (path.ay + t * (path.by + t * path.cy)) }, chip.value,
         chip.angle + .15 + progress * Math.sign(curve) * .57, chip.scale);
     }
     for (const [target, impact] of impacts) arrive(target, impact);

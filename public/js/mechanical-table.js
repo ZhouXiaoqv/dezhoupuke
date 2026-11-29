@@ -470,7 +470,7 @@ const MechanicalTable = (() => {
     const nearControl = footprints.filter(box =>
       host.bottom - bottom - (height - box.bottom) * scale > control.top - 8);
     const clearCenterX = Math.max(centerX, ...nearControl.map(box => control.right + 8 + (width / 2 - box.left) * scale));
-    const canShift = document.documentElement.classList.contains("mobile-table-device") && host.width > host.height;
+    const canShift = mobile && host.width > host.height;
     const rightLimit = host.right - right - width / 2 * scale;
     let shiftX = canShift && clearCenterX <= rightLimit ? clearCenterX - centerX : 0;
     if (centerX + shiftX < clearCenterX) {
@@ -480,7 +480,7 @@ const MechanicalTable = (() => {
     }
     // Keep the coordinate transform invertible if the viewport collapses completely.
     stageScale = Math.max(.001, scale);
-    const rightSpare = (usableWidth / 2 - shiftX) / stageScale - width / 2;
+    const rightSpare = mobile ? 0 : (usableWidth / 2 - shiftX) / stageScale - width / 2;
     const reserveExtension = Math.min(200, Math.max(0, rightSpare));
     stage.style.setProperty("--reserve-extension", `${reserveExtension}px`);
     stage.style.setProperty("--stage-shift-x", `${shiftX}px`);
@@ -1145,7 +1145,7 @@ const MechanicalTable = (() => {
   }
 
   function settleReservePayout(payout, account) {
-    if (account?.winner && account.id === Net.playerId && state?.handNum === payout.handNum) {
+    if (!mobile && account?.winner && account.id === Net.playerId && state?.handNum === payout.handNum) {
       updateReserve(state.myChips);
       measure();
     }
@@ -1194,7 +1194,9 @@ const MechanicalTable = (() => {
       if (active) animatedChips += timeline.count;
       else finishPayout(payout, timeline.count === 0);
     }
-    if (animatedChips) payoutCanvas.dataset.chips = animatedChips;
+    if (animatedChips) {
+      if (payoutCanvas.dataset.chips !== String(animatedChips)) payoutCanvas.dataset.chips = animatedChips;
+    }
     else delete payoutCanvas.dataset.chips;
   }
 
@@ -1374,6 +1376,8 @@ const MechanicalTable = (() => {
   }
 
   function updateReserve(counts) {
+    // Phones keep the inventory in the chip drawer, with no tabletop reserve to lay out or draw.
+    if (mobile) return;
     reserve.hidden = !counts;
     if (!counts) {
       reserveStock = null;
@@ -1684,28 +1688,31 @@ const MechanicalTable = (() => {
   }
 
   function wagerPosition(group, chip, motion, now) {
-    const target = chipPoint(group, chip);
-    if (!motion || now >= motion.end) return { ...target, angle: chip.angle };
+    const targetX = group.at.x + chip.x, targetY = group.at.y + chip.y;
+    if (!motion || now >= motion.end) return { x: targetX, y: targetY, angle: chip.angle };
     const elapsed = now - motion.start;
     if (motion.from) {
       const t = ease(Math.max(0, elapsed / (motion.end - motion.start)));
-      return { ...lerp(motion.from, target, t), angle: motion.from.angle + (chip.angle - motion.from.angle) * t };
+      const { x, y, angle } = motion.from;
+      return { x: x + (targetX - x) * t, y: y + (targetY - y) * t, angle: angle + (chip.angle - angle) * t };
     }
     if (elapsed < 0) return null;
-    const outlet = motion.reserveOffset && reserveAnchor
-      ? { x: reserveAnchor.x + motion.reserveOffset.x, y: reserveAnchor.y + motion.reserveOffset.y }
-      : group.zone.outlet;
-    const middle = lerp(outlet, group.at, .61);
-    const scattered = { x: middle.x + motion.scatter.x, y: middle.y + motion.scatter.y };
+    const useReserve = motion.reserveOffset && reserveAnchor;
+    const outletX = useReserve ? reserveAnchor.x + motion.reserveOffset.x : group.zone.outlet.x;
+    const outletY = useReserve ? reserveAnchor.y + motion.reserveOffset.y : group.zone.outlet.y;
+    const scatterX = outletX + (group.at.x - outletX) * .61 + motion.scatter.x;
+    const scatterY = outletY + (group.at.y - outletY) * .61 + motion.scatter.y;
+    const spin = motion.scatter.x * .014;
     if (elapsed < WAGER_SCATTER_MS) {
       const t = elapsed / WAGER_SCATTER_MS;
-      const position = lerp(outlet, scattered, 1 - (1 - t) ** 2);
-      return { x: position.x, y: position.y - 13 * Math.sin(Math.PI * t), angle: motion.scatter.x * .014 * t };
+      const travel = 1 - (1 - t) ** 2;
+      return { x: outletX + (scatterX - outletX) * travel,
+        y: outletY + (scatterY - outletY) * travel - 13 * Math.sin(Math.PI * t), angle: spin * t };
     }
     const t = (elapsed - WAGER_SCATTER_MS) / (WAGER_FLIGHT_MS - WAGER_SCATTER_MS);
-    const position = lerp(scattered, target, 1 - (1 - t) ** 2.3);
-    return { x: position.x, y: position.y - 5 * Math.sin(Math.PI * t),
-      angle: motion.scatter.x * .014 * (1 - t) + chip.angle * t };
+    const travel = 1 - (1 - t) ** 2.3;
+    return { x: scatterX + (targetX - scatterX) * travel,
+      y: scatterY + (targetY - scatterY) * travel - 5 * Math.sin(Math.PI * t), angle: spin * (1 - t) + chip.angle * t };
   }
 
   function chipPoint(group, chip) {
@@ -1775,32 +1782,20 @@ const MechanicalTable = (() => {
 
   const chipSprites = new Map(DENOMINATIONS.map(([value, color]) => [value, makeChip(value, color)]));
 
-  // At phone scale, a five-degree interval moves the rim by less than a screen pixel.
-  // Use one packed sheet to draw every flying chip without rotating the canvas on each call.
-  const chipAngleSteps = 72;
-  const chipAngleStep = Math.PI * 2 / chipAngleSteps;
-  const chipTile = 56, chipColumns = 12, chipRows = chipAngleSteps / chipColumns;
-  const chipAtlas = mobile ? document.createElement("canvas") : null;
-  const chipAtlasRows = new Map();
-  if (chipAtlas) {
-    chipAtlas.width = chipColumns * chipTile;
-    chipAtlas.height = chipRows * chipSprites.size * chipTile;
-    const paint = chipAtlas.getContext("2d");
-    for (const [value, sprite] of chipSprites) {
-      const row = chipAtlasRows.size * chipRows;
-      chipAtlasRows.set(value, row);
-      for (let i = 0; i < chipAngleSteps; i++) {
-        paint.save();
-        paint.translate((i % chipColumns + .5) * chipTile, (row + Math.floor(i / chipColumns) + .5) * chipTile);
-        paint.rotate(i * chipAngleStep);
-        paint.drawImage(sprite, -20, -12.5, 40, 30);
-        paint.restore();
-      }
+  const chipImages = new Map();
+  const chipUrls = new Map();
+  for (const [value, sprite] of chipSprites) {
+    if (mobile) {
+      const image = new Image();
+      const url = sprite.toDataURL();
+      chipUrls.set(value, url);
+      image.onload = () => chipImages.set(value, image);
+      image.src = url;
     }
   }
 
   function chipFaces() {
-    return DENOMINATIONS.map(([value]) => ({ value, image: chipSprites.get(value).toDataURL() }));
+    return DENOMINATIONS.map(([value]) => ({ value, image: chipUrls.get(value) ?? chipSprites.get(value).toDataURL() }));
   }
 
   function paintChips(target, draw) {
@@ -1814,14 +1809,17 @@ const MechanicalTable = (() => {
         target.restore();
       });
     }
-    return draw(({ x, y }, { value, angle, scale = 1 }) => {
-      const tile = ((Math.round(angle / chipAngleStep) % chipAngleSteps) + chipAngleSteps) % chipAngleSteps;
-      const column = tile % chipColumns;
-      const row = chipAtlasRows.get(value) + Math.floor(tile / chipColumns);
-      const side = chipTile * (32 / 40) * CHIP_SCALE * scale;
-      target.drawImage(chipAtlas, column * chipTile, row * chipTile, chipTile, chipTile,
-        x - side / 2, y - side / 2, side, side);
+    // Each chip uses one of six small textures and keeps its original angle.
+    const { a: ratio, e: left, f: top } = target.getTransform();
+    target.save();
+    const result = draw(({ x, y }, { value, angle, scale = 1 }) => {
+      const size = CHIP_SCALE * scale;
+      const cosine = ratio * Math.cos(angle), sine = ratio * Math.sin(angle);
+      target.setTransform(cosine, sine, -sine, cosine, left + x * ratio, top + y * ratio);
+      target.drawImage(chipImages.get(value) ?? chipSprites.get(value), -16 * size, -10 * size, 32 * size, 24 * size);
     });
+    target.restore();
+    return result;
   }
 
   function shadowGradient(target, x, y, inner, radius) {
@@ -1840,11 +1838,25 @@ const MechanicalTable = (() => {
     paint.fillRect(0, 0, 64, 64);
   }
 
-  function drawCachedPile(group, pile) {
-    if (!pile.chips.length) return;
-    let cached = chipBitmaps.get(pile);
-    if (cached?.count !== pile.chips.length) {
-      let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+  function pileShadow(pile, wager) {
+    const scale = pile.scale ?? 1;
+    const radius = (pile.loose ? 17 : 20 + Math.min(8, pile.chips.length * .45)) * scale;
+    const offset = wager ? 1 : scale;
+    return { x: pile.x + (pile.loose ? 2 : 4) * offset, y: pile.y + (pile.loose ? 7 : 9) * offset,
+      width: radius, height: radius * (pile.loose ? .43 : .57) };
+  }
+
+  function makeChipBitmap(piles, group, shadows) {
+    let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+    for (const pile of piles) {
+      if (!pile.chips.length) continue;
+      if (shadows) {
+        const { x, y, width, height } = pileShadow(pile, group.zone);
+        left = Math.min(left, x - width);
+        top = Math.min(top, y - height);
+        right = Math.max(right, x + width);
+        bottom = Math.max(bottom, y + height);
+      }
       for (const chip of pile.chips) {
         const radius = 22 * CHIP_SCALE * (chip.scale ?? 1) + 1;
         left = Math.min(left, chip.x - radius);
@@ -1852,45 +1864,54 @@ const MechanicalTable = (() => {
         right = Math.max(right, chip.x + radius);
         bottom = Math.max(bottom, chip.y + radius);
       }
-      const image = document.createElement("canvas");
-      image.width = Math.ceil((right - left) * chipRatio);
-      image.height = Math.ceil((bottom - top) * chipRatio);
-      const target = image.getContext("2d");
-      target.setTransform(chipRatio, 0, 0, chipRatio, -left * chipRatio, -top * chipRatio);
-      paintChips(target, paint => { for (const chip of pile.chips) paint(chip, chip); });
-      cached = { image, left, top, count: pile.chips.length };
-      chipBitmaps.set(pile, cached);
     }
+    const image = document.createElement("canvas");
+    image.width = Math.ceil((right - left) * chipRatio);
+    image.height = Math.ceil((bottom - top) * chipRatio);
+    const target = image.getContext("2d");
+    target.setTransform(chipRatio, 0, 0, chipRatio, -left * chipRatio, -top * chipRatio);
+    return { image, target, left, top };
+  }
+
+  function blitChips(group, cached) {
     const { image, left, top } = cached;
     context.drawImage(image, group.at.x + left, group.at.y + top, image.width / chipRatio, image.height / chipRatio);
   }
 
-  function drawPileShadows(group, opacity, piles = group.inventory.piles) {
+  function drawCachedPile(group, pile) {
+    if (!pile.chips.length) return;
+    let cached = chipBitmaps.get(pile);
+    if (!cached) chipBitmaps.set(pile, cached = makeChipBitmap([pile], group, false));
+    if (cached.count !== pile.chips.length) {
+      // A payout only removes the top chip. Repaint that stack on the same surface.
+      const { image, target, left, top } = cached;
+      target.clearRect(left, top, image.width / chipRatio, image.height / chipRatio);
+      paintChips(target, paint => { for (const chip of pile.chips) paint(chip, chip); });
+      cached.count = pile.chips.length;
+    }
+    blitChips(group, cached);
+  }
+
+  function drawPileShadows(group, opacity, piles = group.inventory.piles, target = context) {
     if (!opacity) return;
-    context.save();
-    context.globalAlpha = opacity;
+    target.save();
+    target.globalAlpha = opacity;
     for (const pile of piles) {
       if (!pile.chips.length) continue;
-      const { x, y } = chipPoint(group, pile);
-      const scale = pile.scale ?? 1;
-      const radius = (pile.loose ? 17 : 20 + Math.min(8, pile.chips.length * .45)) * scale;
-      const shadowOffset = group.zone ? 1 : scale;
-      const centerX = x + (pile.loose ? 2 : 4) * shadowOffset;
-      const centerY = y + (pile.loose ? 7 : 9) * shadowOffset;
-      const aspect = pile.loose ? .43 : .57;
+      const { x, y, width, height } = pileShadow(pile, group.zone);
+      const centerX = group.at.x + x, centerY = group.at.y + y;
       if (shadowSprite) {
-        const height = radius * aspect;
-        context.drawImage(shadowSprite, centerX - radius, centerY - height, radius * 2, height * 2);
+        target.drawImage(shadowSprite, centerX - width, centerY - height, width * 2, height * 2);
         continue;
       }
-      context.save();
-      context.translate(centerX, centerY);
-      context.scale(1, aspect);
-      context.fillStyle = shadowGradient(context, 0, 0, 3, radius);
-      context.fillRect(-radius, -radius, radius * 2, radius * 2);
-      context.restore();
+      target.save();
+      target.translate(centerX, centerY);
+      target.scale(1, height / width);
+      target.fillStyle = shadowGradient(target, 0, 0, 3, width);
+      target.fillRect(-width, -width, width * 2, width * 2);
+      target.restore();
     }
-    context.restore();
+    target.restore();
   }
 
   function drawWager(group, motion, now) {
@@ -1909,6 +1930,21 @@ const MechanicalTable = (() => {
   }
 
   function drawSettledChips(group, piles = group.inventory.piles) {
+    if (mobile && piles === group.inventory.piles) {
+      if (!group.inventory.chips.length) return;
+      let cached = chipBitmaps.get(group.inventory);
+      if (!cached) {
+        cached = makeChipBitmap(piles, group, true);
+        const local = { ...group, at: { x: 0, y: 0 } };
+        drawPileShadows(local, 1, piles, cached.target);
+        paintChips(cached.target, paint => {
+          for (const pile of piles) for (const chip of pile.chips) paint(chip, chip);
+        });
+        chipBitmaps.set(group.inventory, cached);
+      }
+      blitChips(group, cached);
+      return;
+    }
     drawPileShadows(group, 1, piles);
     if (mobile) {
       for (const pile of piles) drawCachedPile(group, pile);
@@ -1936,10 +1972,16 @@ const MechanicalTable = (() => {
     const phase = ease(scattering ? progress / .52 : (progress - .52) / .48);
     const t = ease(progress);
     const spread = Math.min(55, potArea.height * .52);
+    if (motion.spread !== spread || motion.scatterX !== at.x || motion.scatterY !== at.y) {
+      motion.spread = spread;
+      motion.scatterX = at.x;
+      motion.scatterY = at.y;
+      motion.scattered = group.inventory.chips.map((_, index) => scatterPoint(at, index, spread));
+    }
     paintChips(context, paint => {
       for (const [index, chip] of group.inventory.chips.entries()) {
         const source = motion.origins[index];
-        const scattered = scatterPoint(at, index, spread);
+        const scattered = motion.scattered[index];
         const position = scattering ? lerp(source || at, scattered, phase)
           : lerp(scattered, chipPoint(group, chip), phase);
         paint(position, source ? { value: chip.value, angle: source.angle + (chip.angle - source.angle) * t,
@@ -2193,7 +2235,7 @@ const MechanicalTable = (() => {
 
   function restoreReceipt(snapshot, settlement) {
     if (state?.handNum !== snapshot.handNum) renderGame(snapshot);
-    else {
+    else if (!mobile) {
       updateReserve(snapshot.myChips);
       if (bounds && measure()) {
         chipsDirty = true;
