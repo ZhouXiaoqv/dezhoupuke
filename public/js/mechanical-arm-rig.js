@@ -283,7 +283,7 @@ const MechanicalArmMotion = (() => {
   return { create, easing, interpolate, angleDelta, advance, tubes, strokes, forearm, tool, jawReach, wristStroke };
 })();
 
-function createMechanicalArmRig(svg, shadow, base) {
+function createMechanicalArmRig(svg, shadow, base, { mobile = false } = {}) {
   const ns = "http://www.w3.org/2000/svg";
   const svgElement = (parent, tag, attributes = {}) => {
     const el = document.createElementNS(ns, tag);
@@ -291,8 +291,11 @@ function createMechanicalArmRig(svg, shadow, base) {
     parent.append(el);
     return el;
   };
+  function writeAttribute(element, key, value) {
+    if (element && (!mobile || element.getAttribute(key) !== String(value))) element.setAttribute(key, value);
+  }
   const position = (element, { x, y }, angle = 0) => {
-    element.setAttribute("transform", "translate(" + x + " " + y + ") rotate(" + angle + ")");
+    writeAttribute(element, "transform", "translate(" + x + " " + y + ") rotate(" + angle + ")");
   };
   const defs = svgElement(svg, "defs");
   function material(name, stops) {
@@ -541,8 +544,9 @@ function createMechanicalArmRig(svg, shadow, base) {
     const clamp = svgElement(plane, "ellipse", { rx: 19, ry: 9, fill: color });
     return { filter, plane, blur, segments, bearings, clamp };
   }
-  const ambientShadow = projectedLayer("Ambient", "#6d543b");
+  const ambientShadow = mobile ? null : projectedLayer("Ambient", "#6d543b");
   const bodyShadow = projectedLayer("Body", "#423628");
+  const shadowLayers = ambientShadow ? [ambientShadow, bodyShadow] : [bodyShadow];
   let paintedRoll;
   function rollGripper(angle) {
     if (angle === paintedRoll) return;
@@ -552,7 +556,7 @@ function createMechanicalArmRig(svg, shadow, base) {
     const crossSection = Math.cos(radians);
     head.setAttribute("transform", `scale(1 ${crossSection.toFixed(4)})`);
     headEdge.setAttribute("opacity", Math.abs(Math.sin(radians)) ** 12);
-    for (const { clamp } of [ambientShadow, bodyShadow]) clamp.setAttribute("ry", 3 + 6 * Math.abs(crossSection));
+    for (const { clamp } of shadowLayers) writeAttribute(clamp, "ry", 3 + 6 * Math.abs(crossSection));
   }
   let painted;
   const carriage = base.querySelector(".mechanical-shoulder-carriage");
@@ -611,8 +615,8 @@ function createMechanicalArmRig(svg, shadow, base) {
       layer.filter.setAttribute("height", height);
       layer.region = region;
     }
-    layer.blur.setAttribute("stdDeviation", softness.toFixed(2));
-    layer.plane.setAttribute("opacity", opacity.toFixed(3));
+    writeAttribute(layer.blur, "stdDeviation", softness.toFixed(2));
+    writeAttribute(layer.plane, "opacity", opacity.toFixed(3));
     layer.segments.forEach((segment, index) => {
       const a = projected[index], b = projected[index + 1];
       segment.setAttribute("x1", a.x);
@@ -647,8 +651,8 @@ function createMechanicalArmRig(svg, shadow, base) {
     updateTruss(pins(elbow), pins(socket));
     position(eccentricPins[0], elbow, pinAngle);
     position(eccentricPins[1], socket, pinAngle);
-    carriage?.setAttribute("transform", `translate(${carriageOffset} 0)`);
-    leadScrew?.setAttribute("patternTransform", `translate(${carriageOffset % 6} 0)`);
+    writeAttribute(carriage, "transform", `translate(${carriageOffset} 0)`);
+    writeAttribute(leadScrew, "patternTransform", `translate(${carriageOffset % 6} 0)`);
 
     const drive = [upperAxis.angle, forearmAxis.angle - upperAxis.angle, pose.angle - forearmAxis.angle];
     const gears = [1, -30 / 18, 24 / 12];
@@ -656,15 +660,17 @@ function createMechanicalArmRig(svg, shadow, base) {
       const baseAngle = [0, upperAxis.angle, forearmAxis.angle][index];
       joint.turn = joint.turn === null ? drive[index] : joint.turn + MechanicalArmMotion.angleDelta(joint.turn, drive[index]);
       position(joint.hub, joints[index]);
-      joint.dial.setAttribute("transform", `rotate(${baseAngle + joint.turn / 12})`);
-      joint.rotor.setAttribute("transform", `rotate(${baseAngle + joint.turn * gears[index]})`);
+      writeAttribute(joint.dial, "transform", `rotate(${baseAngle + joint.turn / 12})`);
+      writeAttribute(joint.rotor, "transform", `rotate(${baseAngle + joint.turn * gears[index]})`);
     });
     position(gripper, pose, pose.angle);
 
     const reach = Math.hypot(pose.x - joints[0].x, pose.y - joints[0].y);
     const altitude = 4 + pose.lift * .21 + reach * .022 - 2.6 * park;
-    project(ambientShadow, joints, pose.angle, altitude + 6, 5.2 + altitude * .43, .19);
-    project(bodyShadow, joints, pose.angle, altitude, 1.8 + altitude * .33, Math.max(.11, .26 - altitude * .007));
+    if (ambientShadow) project(ambientShadow, joints, pose.angle, altitude + 6, 5.2 + altitude * .43, .19);
+    const softness = mobile ? 3.8 : 1.8 + altitude * .33;
+    const opacity = mobile ? Math.max(.15, .31 - altitude * .006) : Math.max(.11, .26 - altitude * .007);
+    project(bodyShadow, joints, pose.angle, altitude, softness, opacity);
   }
 
   function hardware({ stage = "idle", lamp = "", hatch, feed = false, press = false, eject = false, jawDeadline, aperture } = {}, now = performance.now()) {

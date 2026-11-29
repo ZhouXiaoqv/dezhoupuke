@@ -526,7 +526,7 @@ function createMechanicalArmActions({ rig, layer, feedLayer, recycleLayer, prese
       cue(kind === "pickup" || kind === "stageOutlet" ? "prepare" : "aim", now, { hatch: false, press: true });
       task.onStart?.();
       nextPhase(now, frame);
-      return;
+      return true;
     }
   }
 
@@ -561,8 +561,7 @@ function createMechanicalArmActions({ rig, layer, feedLayer, recycleLayer, prese
       turnWrist(0, 155, now);
       hardware({}, now);
     }
-    if (!active && queue.length) {
-      startNext(now, frame);
+    if (!active && queue.length && startNext(now, frame)) {
       frame = motion.tick(now);
     }
     if (active) {
@@ -570,9 +569,11 @@ function createMechanicalArmActions({ rig, layer, feedLayer, recycleLayer, prese
       step.advance?.(now, frame, step);
       const { payload } = active;
       if (payload) {
-        const carried = feedback(frame, resolve(task.target));
-        place(payload, carried.pose);
-        task.onCarry?.(carried);
+        if (task.onCarry) {
+          const carried = feedback(frame, resolve(task.target));
+          place(payload, carried.pose);
+          task.onCarry(carried);
+        } else place(payload, payloadPose(frame, payload));
       }
       step.release?.(now, frame);
       if (now >= step.until && (step.ready?.() ?? true)) {
