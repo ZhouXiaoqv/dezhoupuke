@@ -26,7 +26,7 @@ const TableDrawers = (() => {
   let shown, requested, animation;
   let retracting = false;
   const deployed = "none";
-  const stowed = "translateX(calc(100% + var(--drawer-gap) + 16px))";
+  const stowed = "var(--drawer-stowed)";
 
   function scrollToLatest(animate = true) {
     log.scrollTo({ top: log.scrollHeight, behavior: animate && MechanicalTable.enabled() && !reduced.matches ? "smooth" : "instant" });

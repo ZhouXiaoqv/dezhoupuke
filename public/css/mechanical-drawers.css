@@ -8,6 +8,7 @@
   --drawer-left: max(10px, env(safe-area-inset-left));
   --console-width: 54px;
   --drawer-gap: 25px;
+  --drawer-stowed: translateX(calc(100% + var(--drawer-gap) + 16px));
   --drawer-width: min(334px, max(0px, calc(100vw - var(--console-right) - var(--console-width) - var(--drawer-gap) - var(--drawer-left))));
   display: block;
   position: fixed;
@@ -101,7 +102,7 @@
   width: var(--drawer-width);
   max-height: min(58dvh, calc(100dvh - var(--console-top) - 12px));
   overflow: visible;
-  transform: translateX(calc(100% + var(--drawer-gap) + 16px));
+  transform: var(--drawer-stowed);
   padding: 5px;
   border: 1px solid var(--desk-trim);
   border-radius: 9px;

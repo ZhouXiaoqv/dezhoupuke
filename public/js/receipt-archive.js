@@ -134,7 +134,8 @@ const ReceiptArchive = (() => {
   }
 
   function fitTableDrawer() {
-    if (mobileTable() || !drawer.classList.contains("open")) return;
+    if (!drawer.classList.contains("open")) return;
+    if (mobileTable()) { fitMobileCabinet(drawer, tableList); return; }
     const table = $("table");
     const seat = table.querySelector('[data-mechanical-slot="5"] .seat-info');
     if (!seat) return;
@@ -173,6 +174,22 @@ const ReceiptArchive = (() => {
     drawer.style.setProperty("--archive-fit-height", `${Math.max(0, Math.floor(best.height))}px`);
   }
 
+  function fitMobileCabinet(panel, list) {
+    panel.style.removeProperty("--archive-window-scale");
+    panel.style.removeProperty("--archive-layout-height");
+    const rack = list.querySelector(":scope > :is(.receipt-archive-showcase-rack, .receipt-archive-preview-rack)");
+    if (!rack) return;
+    const available = parseFloat(getComputedStyle(panel).maxHeight);
+    const box = panel.getBoundingClientRect();
+    const listBox = list.getBoundingClientRect();
+    const needed = Math.ceil(rack.getBoundingClientRect().bottom - box.top + list.scrollTop +
+      box.bottom - listBox.bottom + 8);
+    if (available > 0 && needed > available) {
+      panel.style.setProperty("--archive-layout-height", `${needed}px`);
+      panel.style.setProperty("--archive-window-scale", available / needed);
+    }
+  }
+
   function refresh() {
     const ownRecords = [...records.values()].sort((a, b) => b.recordedAt - a.recordedAt)
       .filter(record => !HIDE_PINNED_IN_ARCHIVE || !pinnedTicketIds.includes(record.id));
@@ -195,10 +212,11 @@ const ReceiptArchive = (() => {
         const available = visit.showcase.filter(Boolean);
         if (available.length) {
           const rack = document.createElement("div");
-          if (available.length > 2) rack.className = "receipt-archive-showcase-rack";
+          rack.className = "receipt-archive-preview-rack";
           fillRack(rack, available, record => drawerTicket(record, { browse: visit.browse, showcased: visit.pinned }));
           list.append(rack);
         } else list.append(archiveStatus(visit.error ?? (visit.loading ? "正在读取档案…" : "暂无公开票据")));
+        if (mobileTable()) fitMobileCabinet(lobby, list);
         list.scrollTo({ top: scroll, behavior: "instant" });
         if (focusTarget) focusTicket(focusTarget);
         continue;
@@ -238,6 +256,7 @@ const ReceiptArchive = (() => {
         more.disabled = model.loading;
         list.append(more);
       }
+      if (mobileTable() && (list === tableList || visit)) fitMobileCabinet(list === tableList ? drawer : lobby, list);
       list.scrollTo({ top: scroll, behavior: "instant" });
       if (focusTarget) focusTicket(focusTarget);
     }
@@ -544,6 +563,10 @@ const ReceiptArchive = (() => {
       ReceiptVisitor.close();
     }
     dialogs.forEach(snapDialog);
+    if (mobileTable()) requestAnimationFrame(() => {
+      fitTableDrawer();
+      if (lobby.open && guest) fitMobileCabinet(lobby, lobbyList);
+    });
   }
   window.addEventListener("resize", resizeDialogs);
   window.visualViewport?.addEventListener("resize", resizeDialogs);
@@ -557,7 +580,7 @@ const ReceiptArchive = (() => {
     visitorCabinetOpen: () => !!guest && lobby.open,
     closeVisitorCabinet() { if (guest && lobby.open) lobby.close(); },
     openTable() {
-      fitTableDrawer();
+      if (!mobileTable()) fitTableDrawer();
       load();
       refresh();
       if (mobileTable()) tableList.scrollTo({ top: 0, behavior: "instant" });
