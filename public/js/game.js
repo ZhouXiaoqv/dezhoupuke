@@ -109,6 +109,7 @@ function buildLayoutTestState(tableStyle = "classic") {
 }
 
 function enterLayoutTestRoom() {
+  if (!canUseTestRooms() || roomCode) return;
   isLayoutTestRoom = true;
   $("effectPreview").hidden = false;
   isSpectator = true;
@@ -436,14 +437,22 @@ function renderGame(state) {
   const table = $("table");
   const mechanical = MechanicalTable.setStyle(state.tableStyle);
   TableDrawers.updateChips(state.myChips);
-  const viewerId = Net.playerId || "";
-  const viewerIndex = mechanical ? Math.max(0, state.players.findIndex((p) => p.id === viewerId)) : 0;
-  const viewerChanged = mechanical && table.dataset.mechanicalViewer !== undefined &&
-    table.dataset.mechanicalViewer !== viewerId;
+  const roster = mechanical && roomRoster?.code === roomCode ? roomRoster : null;
+  const handPlayers = new Set(state.players.map(player => player.id));
+  const seatedIds = roster && new Set(roster.players.map(player => player.id));
+  const waiting = new Map(roster?.players
+    .filter(player => state.handNum > 0 && player.joinsFromHand > state.handNum)
+    .map(player => [player.id, player]));
+  const players = roster
+    ? [...state.players.map(player => waiting.get(player.id) ?? player),
+      ...roster.players.filter(player => !handPlayers.has(player.id))]
+    : state.players;
+  const focusId = mechanical && isSpectator ? roster?.hostId : Net.playerId;
+  const viewerIndex = Math.max(0, players.findIndex(player => player.id === focusId));
   if (mechanical) {
-    table.dataset.mechanicalViewer = viewerId;
-    if (viewerChanged) MechanicalTable.reset();
-    else MechanicalTable.beforeRender(state);
+    MechanicalTable.beforeRender(state);
+    MechanicalTable.setSeatInvitation(isSpectator, !!roster && roster.players.length < roster.maxPlayers,
+      !isSpectator && waiting.has(Net.playerId));
   }
 
   // Detect phase transitions for sounds/animations
@@ -477,8 +486,8 @@ function renderGame(state) {
   prevPot = state.pot;
 
   // Only remove seats/dealer/blinds if player count changed (prevents flickering)
-  const mechanicalSeats = mechanical ? MechanicalTable.bindSeats(state.players, viewerIndex) : null;
-  if (mechanical) MechanicalTable.syncTurn(state.turn);
+  const mechanicalSeats = mechanical ? MechanicalTable.bindSeats(players, viewerIndex, seatedIds) : null;
+  if (mechanical) MechanicalTable.syncTurn(waiting.has(state.turn?.playerId) ? null : state.turn);
   if (!mechanical) {
     const existingSeats = [...table.querySelectorAll(".seat")];
     if (existingSeats.length !== state.players.length ||
@@ -488,7 +497,7 @@ function renderGame(state) {
     table.querySelectorAll(".dealer-btn,.blind-btn").forEach(button => button.remove());
   }
 
-  const isMyTurn = isMyTurnState(state);
+  const isMyTurn = !waiting.has(Net.playerId) && isMyTurnState(state);
   if (isMyTurn) table.classList.add("table-your-turn");
   else table.classList.remove("table-your-turn");
   const turnLabel = $("turnLabel");
@@ -501,7 +510,7 @@ function renderGame(state) {
     restoreActionPanelIfMyTurn();
   }
 
-  const me = state.players.find((p) => p.id === Net.playerId);
+  const me = waiting.has(Net.playerId) ? null : state.players.find((p) => p.id === Net.playerId);
   const viewerCardBack = isSpectator
     ? DEFAULT_CARD_BACK
     : (mechanical && me?.cardBack) || getEquippedCardBack(userProfile);
@@ -524,7 +533,13 @@ function renderGame(state) {
   if (!window._prevOtherHands) window._prevOtherHands = {};
 
   // Seats
-  state.players.forEach((p, i) => {
+  players.forEach((p, i) => {
+    if (mechanical && !mechanicalSeats[i]) return;
+    const waitingForHand = waiting.has(p.id);
+    const hand = mechanical && isSpectator && p.id === focusId
+      ? p.hand?.map((card, index) => index === p.shownHoleIndex ? card : null)
+      : p.hand;
+    const hasBacks = !p.folded && state.phase !== "idle" && (!mechanical || p.hand?.length > 0);
     const playerBack = getCardBackDef(p.cardBack).id;
     let seat = mechanicalSeats?.[i].seat ?? table.querySelector(`.seat-${i}`);
     const seatExisted = !!seat;
@@ -537,11 +552,12 @@ function renderGame(state) {
     }
 
     // Update classes
-    seat.classList.toggle("folded", !!p.folded);
+    seat.classList.toggle("folded", !!p.folded || waitingForHand);
+    seat.toggleAttribute("data-waiting-for-hand", waitingForHand);
     seat.classList.toggle("disconnected", !p.connected);
     seat.classList.toggle(
       "active",
-      state.currentIdx === i &&
+      !waitingForHand && state.currentIdx === i &&
         !state.cardGate &&
         state.phase !== "showdown" &&
         state.phase !== "idle",
@@ -564,15 +580,9 @@ function renderGame(state) {
     // For other players: compute card signature to detect changes
     let otherCardSig = "";
     if (p.id !== Net.playerId) {
-      if (p.hand?.[0] && (!mechanical || !p.folded)) {
-        otherCardSig =
-          "f:" +
-          p.hand
-            .filter((c) => c)
-            .map((c) => c.suit + "-" + c.rank)
-            .join(",");
-        if (p.hand.some((card) => !card)) otherCardSig += ":" + playerBack;
-      } else if (!p.folded && state.phase !== "idle") {
+      if (hand?.some(Boolean) && (!mechanical || !p.folded)) {
+        otherCardSig = "f:" + hand.map(card => card ? card.suit + "-" + card.rank : playerBack).join(",");
+      } else if (hasBacks) {
         otherCardSig = "b:2:" + playerBack + (mechanical ? ":" + state.handNum : "");
       } else {
         otherCardSig = "e";
@@ -608,9 +618,9 @@ function renderGame(state) {
             cardsEl.appendChild(el);
           }
         }
-      } else if (p.hand?.[0] && (!mechanical || !p.folded)) {
+      } else if (hand?.some(Boolean) && (!mechanical || !p.folded)) {
         const isNew = !cardsDiv;
-        for (const [slot, card] of p.hand.entries()) {
+        for (const [slot, card] of hand.entries()) {
           const el = card
             ? createCardEl(card)
             : backFor(slot);
@@ -618,7 +628,7 @@ function renderGame(state) {
             el.classList.add("card-flip-in");
           cardsEl.appendChild(el);
         }
-      } else if (!p.folded && state.phase !== "idle") {
+      } else if (hasBacks) {
         const isNew = !cardsDiv;
         for (let j = 0; j < 2; j++) {
           const el = backFor(j);
@@ -632,6 +642,9 @@ function renderGame(state) {
       // Store signature after rebuild
       if (p.id !== Net.playerId)
         window._prevOtherHands[p.id] = otherCardSig;
+    }
+    if (mechanical && !isMySeat) {
+      cardsEl?.classList.toggle("mechanical-spectator-hand", isSpectator && p.id === focusId);
     }
 
     // Player color and avatar
@@ -679,7 +692,7 @@ function renderGame(state) {
       (state.phase === "showdown" && (result?.hand || (mechanical && p.handRank)));
     if (mechanical) {
       MechanicalTable.updateStack(stack, p, state, mechanicalSeats[i].changed);
-      MechanicalTable.updateSeatMarkers(infoEl, i, state);
+      MechanicalTable.updateSeatMarkers(infoEl, waitingForHand ? -1 : i, state);
     } else {
       stack.textContent = p.stack;
       const badge = infoEl.querySelector(".seat-action");
@@ -693,7 +706,8 @@ function renderGame(state) {
     medallion.style.borderColor = seatColor;
     const name = infoEl.querySelector(".seat-player-name");
     name.textContent = p.name + (!mechanical && isMySeat ? " (你)" : "");
-    if (mechanical) name.title = [p.name, shownRank || (isMySeat ? privateHint : "")].filter(Boolean).join(" · ");
+    if (mechanical) name.title = [p.name, waitingForHand ? "等待下一手" : shownRank || (isMySeat ? privateHint : "")]
+      .filter(Boolean).join(" · ");
     infoEl.title = mechanical ? "" : "\u67e5\u770b\u73a9\u5bb6\u4fe1\u606f";
     infoEl.onclick = mechanical ? null : (e) => {
       e.stopPropagation();

@@ -41,36 +41,6 @@ if ($("checkinOverlay")) {
   }
 })();
 
-// Page visibility change — auto-reconnect when returning to app
-document.addEventListener("visibilitychange", async () => {
-  if (document.visibilityState === "visible") {
-    // Page became visible — check if we need to reconnect
-    if (
-      !Net.connected ||
-      (Net.ws && Net.ws.readyState !== WebSocket.OPEN)
-    ) {
-      console.log("Page visible, reconnecting...");
-      try {
-        await Net.connect(getWsUrl());
-        const name = getCurrentPlayerName();
-        await Net.auth(name);
-        $("connDot").className = "connection-dot online";
-
-        // If we were in a room, rejoin it
-        if (roomCode) {
-          Net.send("room:join", { code: roomCode, name });
-          toast("已重新连接到房间");
-        } else {
-          Net.send("room:list");
-        }
-      } catch (err) {
-        console.error("Reconnect failed:", err);
-      }
-    } else {
-      restoreActionPanelIfMyTurn({ notify: true });
-    }
-  }
-});
 (() => {
   function activateAuthTab(tabName) {
     document
@@ -86,6 +56,7 @@ document.addEventListener("visibilitychange", async () => {
   }
 
   function clearAuthSession() {
+    ReceiptArchive.clear();
     authToken = null;
     userProfile = null;
     isRegistered = false;
@@ -104,7 +75,7 @@ document.addEventListener("visibilitychange", async () => {
       Net.send("room:leave");
     }
     clearAuthSession();
-    roomCode = "";
+    trackRoom("");
     isSpectator = false;
     $("codeInput").value = "";
     $("spectatorBadge").classList.remove("visible");
@@ -191,12 +162,8 @@ document.addEventListener("visibilitychange", async () => {
     }
     updateLobbyVisibility();
     if (d.resume) {
-      roomCode = d.resume.code || "";
-      isSpectator = !!d.resume.isSpectator;
-      MechanicalTable.setStyle(d.resume.tableStyle);
-      $("roomCodeDisplay").textContent = roomCode;
-      $("spectatorBadge").classList.toggle("visible", isSpectator);
-      showScreen(d.resume.gameRunning || d.resume.receiptPending ? "table" : "roomScreen");
+      $("roomCodeDisplay").textContent = d.resume.code;
+      showJoinedRoom(d.resume, true);
     }
   });
 
@@ -213,7 +180,7 @@ document.addEventListener("visibilitychange", async () => {
   Net.on("user:error", (d) => {
     if (d.code === "TOKEN_EXPIRED") {
       clearAuthSession();
-      roomCode = "";
+      trackRoom("");
       isSpectator = false;
       $("spectatorBadge").classList.remove("visible");
       activateAuthTab("login");

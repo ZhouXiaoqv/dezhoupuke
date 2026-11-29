@@ -31,6 +31,7 @@ function register(ws, ctx) {
       gameRunning: !!room.gameRunning,
       receiptPending: !!room.nextReceipt,
       tableStyle: room.tableStyle,
+      hostId: room.hostId,
     };
   }
 
@@ -82,6 +83,7 @@ function register(ws, ctx) {
               coins: checkIn.coins,
               emotionRewards: checkIn.emotionRewards,
               emotionInventory: checkIn.emotionInventory,
+              mechanicalInteractionReward: checkIn.mechanicalInteractionReward,
               weekStart: checkIn.weekStart,
               checkedDays: checkIn.checkedDays,
               fullWeek: checkIn.fullWeek,
@@ -89,7 +91,10 @@ function register(ws, ctx) {
           : null,
       },
     }));
+    ws._currentRoom?.sendMechanicalTableState(ws);
+    ws._currentRoom?.sendMechanicalInteractionState(ws);
     ws._currentRoom?.sendPendingReceipt(ws);
+    if (!ws.isSpectator) ws._currentRoom?.resumeExpiredMechanicalCountdown();
   }
 
   // Expose helpers for other handlers

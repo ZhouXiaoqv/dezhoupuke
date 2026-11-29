@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 360">
+  <g fill="none" stroke="#8a662a" stroke-width="1" opacity=".11">
+    <defs><g id="piston">
+      <rect x="157" y="58" width="46" height="64" rx="5"/>
+      <rect x="164" y="68" width="32" height="44" rx="2"/>
+      <path d="M152 60v61m56-61v61M166 78h28m-28 23h28M172 122v31h16v-31m-12 5v20m8-20v20"/>
+      <circle cx="180" cy="88" r="8"/><path d="M176 88h8m-4-4v8M157 55h46m-46 70h8m30 0h8"/>
+      <circle cx="180" cy="49" r="3"/>
+      <path d="m144 97-8 8 8 8m72-16 8 8-8 8"/>
+    </g></defs>
+    <circle cx="180" cy="180" r="141"/><circle cx="180" cy="180" r="132" stroke-dasharray="3 3"/>
+    <path d="m180 36 144 144-144 144L36 180Zm0 107 37 37-37 37-37-37Z"/>
+    <use href="#piston" transform="rotate(0 180 180)"/>
+    <use href="#piston" transform="rotate(90 180 180)"/>
+    <use href="#piston" transform="rotate(180 180 180)"/>
+    <use href="#piston" transform="rotate(270 180 180)"/>
+    <path d="m180 158 8 14 14 8-14 8-8 14-8-14-14-8 14-8Z"/><circle cx="180" cy="180" r="7"/>
+    <path d="M85 85h28m-28 0v28m190-28h-28m28 0v28M85 275h28m-28 0v-28m190 28h-28m28 0v-28"/>
+  </g>
+</svg>

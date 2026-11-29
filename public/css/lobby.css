@@ -291,6 +291,12 @@
   padding: 14px;
   font-size: 14px;
 }
+#testRoomEntries .room-card {
+  width: 100%;
+  text-align: left;
+  font: inherit;
+}
+
 .create-room-list-header {
   display: flex;
   justify-content: space-between;

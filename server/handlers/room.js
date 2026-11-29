@@ -66,60 +66,66 @@ function register(ws, ctx) {
       data: { code: room.code, gameMode: data.gameMode || 'classic', tableStyle: room.tableStyle },
     }));
     room.broadcastPlayerList();
+    room.sendMechanicalInteractionState(ws);
   });
 
-  ws._on('room:join', (data) => {
+  function enterRoom(data, watch) {
     if (!requirePlayer()) return;
 
-    const code = (data.code || '').toUpperCase().trim();
+    const code = String(data?.code || '').toUpperCase().trim();
     if (!code) {
       ws.send(JSON.stringify({ type: 'room:error', data: { message: '请输入房间号' } }));
       return;
     }
 
-    if (ws._currentRoom) registry.leaveRoom(ws._playerId);
+    const room = registry.rooms.get(code);
+    if (!room) {
+      ws.send(JSON.stringify({ type: 'room:error', data: { message: '房间不存在' } }));
+      return;
+    }
+    const seated = room.players.has(ws._playerId);
+    const spectating = room.tableStyle === 'mechanical' ? !seated : watch;
+    if (ws._currentRoom && (ws._currentRoom !== room || (seated && spectating))) {
+      registry.leaveRoom(ws._playerId);
+    }
 
-    const result = registry.joinRoom(code, ws._playerId, ws._currentUser.username, ws);
+    const result = spectating
+      ? registry.spectateRoom(code, ws._playerId, ws._currentUser.username, ws)
+      : registry.joinRoom(code, ws._playerId, ws._currentUser.username, ws);
     if (result.error) {
       ws.send(JSON.stringify({ type: 'room:error', data: { message: result.error } }));
       return;
     }
+    confirmRoomEntry(room, spectating);
+  }
 
-    ws._currentRoom = result.room;
-    ws.isSpectator = false;
-    const roomPlayer = ws._currentRoom.players.get(ws._playerId);
-    if (roomPlayer) roomPlayer._username = ws._currentUser.username;
+  function confirmRoomEntry(room, isSpectator) {
+    ws._currentRoom = room;
+    ws.isSpectator = isSpectator;
     ws.send(JSON.stringify({
-      type: 'room:joined', data: { code, tableStyle: result.room.tableStyle },
+      type: 'room:joined',
+      data: { code: room.code, tableStyle: room.tableStyle, isSpectator, hostId: room.hostId,
+        gameRunning: room.gameRunning, receiptPending: !!room.nextReceipt },
     }));
-    result.room.sendPendingReceipt(ws);
-  });
+    room.sendMechanicalTableState(ws);
+    room.sendMechanicalInteractionState(ws);
+    room.sendPendingReceipt(ws);
+  }
 
-  ws._on('room:spectate', (data) => {
+  ws._on('room:join', data => enterRoom(data, false));
+  ws._on('room:spectate', data => enterRoom(data, true));
+
+  ws._on('room:sit', () => {
     if (!requirePlayer()) return;
-
-    const code = (data.code || '').toUpperCase().trim();
-    if (!code) {
-      ws.send(JSON.stringify({ type: 'room:error', data: { message: '请输入房间号' } }));
-      return;
-    }
-
-    if (ws._currentRoom) registry.leaveRoom(ws._playerId);
-
-    const result = registry.spectateRoom(code, ws._playerId, ws._currentUser.username, ws);
+    const room = ws._currentRoom;
+    if (room?.tableStyle !== 'mechanical' || room.spectators.get(ws._playerId)?.ws !== ws) return;
+    const result = registry.joinRoom(room.code, ws._playerId, ws._currentUser.username, ws);
     if (result.error) {
       ws.send(JSON.stringify({ type: 'room:error', data: { message: result.error } }));
       return;
     }
-
-    ws._currentRoom = result.room;
-    ws.isSpectator = true;
-    const spectator = ws._currentRoom.spectators.get(ws._playerId);
-    if (spectator) spectator._username = ws._currentUser.username;
-    ws.send(JSON.stringify({
-      type: 'room:joined', data: { code, isSpectator: true, tableStyle: result.room.tableStyle },
-    }));
-    result.room.sendPendingReceipt(ws);
+    confirmRoomEntry(room, false);
+    room.resumeExpiredMechanicalCountdown();
   });
 
   ws._on('room:leave', () => {
@@ -143,6 +149,25 @@ function register(ws, ctx) {
     if (!ws._currentUser || !userStore.isPlayer(ws._currentUser.username)) return;
     if (!ws._currentRoom || ws._currentRoom.nextReceipt) return;
     ws._currentRoom.startGame(ws._playerId);
+  });
+
+  ws._on('room:mechanicalInteract', data => {
+    if (!requirePlayer()) return;
+    const room = ws._currentRoom;
+    const sender = room?.players.get(ws._playerId);
+    if (room?.tableStyle !== 'mechanical' || sender?.ws !== ws) return;
+    const target = room.players.get(data?.targetId);
+    if (!target?.connected || target.id === ws._playerId) {
+      room.sendMechanicalInteractionState(ws, '请选择另一位在桌玩家');
+      return;
+    }
+    const actionId = data?.actionId;
+    const { error, profile } = userStore.chargeMechanicalInteraction(ws._username, actionId);
+    if (profile) ws.send(JSON.stringify({ type: 'user:profileUpdated', data: { profile } }));
+    room.sendMechanicalInteractionState(ws, error);
+    if (!error) room.broadcast('room:mechanicalInteract', {
+      code: room.code, senderName: sender.name, targetId: target.id, targetName: target.name, actionId,
+    });
   });
 
   ws._on('room:ready', (data) => {

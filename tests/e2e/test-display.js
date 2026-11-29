@@ -6,8 +6,14 @@ async function run() {
   try {
     const page = await browser.newPage();
     await page.goto(process.env.POKER_TEST_URL);
-    await page.waitForFunction(() => !!window.Pets3D);
-    await page.evaluate(() => enterLayoutTestRoom());
+    await page.waitForFunction(() => !!window.Pets3D && Net.connected);
+    await page.evaluate(() => Net.send('user:register', { username: 'jujku', password: 'layout-test' }));
+    await page.waitForFunction(() => canUseTestRooms());
+    await page.evaluate(() => {
+      $('checkinClose').click();
+      $('cardCreate').click();
+    });
+    await page.click('#layoutTestRoomEntry');
     await page.evaluate(() => {
       const state = buildLayoutTestState();
       state.phase = 'idle';

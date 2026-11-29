@@ -30,7 +30,7 @@ const Net = {
       this.ws.onmessage = (e) => {
         try {
           const msg = JSON.parse(e.data);
-          this.emit(msg.type, msg.data);
+          if (!window.MechanicalLab?.intercepts(msg.type)) this.emit(msg.type, msg.data);
         } catch {}
       };
     });
@@ -59,6 +59,7 @@ const Net = {
   },
 
   send(type, data = {}) {
+    if (window.MechanicalLab?.dispatch(type, data)) return;
     if (this.ws && this.ws.readyState === 1) {
       this.ws.send(JSON.stringify({ type, data }));
     }

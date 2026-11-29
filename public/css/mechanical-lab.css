@@ -1,0 +1,93 @@
+.mechanical-lab[hidden] { display: none; }
+.mechanical-lab {
+  position: absolute;
+  z-index: 106;
+  top: calc(var(--mobile-safe-top, 12px) + 43px);
+  left: var(--mobile-safe-left, 12px);
+  max-width: calc(100% - 24px);
+  color: #4c3b2b;
+  border: 1px solid #9b8569;
+  border-radius: 7px;
+  background: var(--desk-case);
+  box-shadow: var(--desk-rim), 0 3px #a18a6c, 0 7px 16px #533d2c45;
+  font: 650 12px/1.3 system-ui, sans-serif;
+}
+.mechanical-lab summary {
+  width: max-content;
+  max-width: 100%;
+  padding: 7px 10px;
+  cursor: pointer;
+  font-weight: 800;
+}
+.mechanical-lab[open] { width: 278px; }
+.mechanical-lab-controls {
+  display: grid;
+  gap: 6px;
+  max-height: min(var(--lab-clearance, 65dvh), 65dvh, calc(100dvh - 108px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  margin: 0 5px 5px;
+  padding: 6px;
+  border: 1px solid #ad9676;
+  border-radius: 4px;
+  background: #dfceb0;
+  box-shadow: inset 0 1px 3px #725a3d65;
+  scrollbar-width: thin;
+}
+.mechanical-lab-target { display: flex; align-items: center; gap: 6px; }
+.mechanical-lab-target select { min-width: 0; flex: 1; }
+.mechanical-lab-meter {
+  padding: 2px 5px;
+  border: 1px solid #b29b79;
+  border-radius: 3px;
+  background: #eadac0;
+  color: #426049;
+  font: 750 11px/1.4 monospace;
+  white-space: nowrap;
+}
+.mechanical-lab fieldset {
+  min-width: 0;
+  padding: 4px;
+  border: 1px solid #b49a74;
+  border-radius: 4px;
+}
+.mechanical-lab legend { padding-inline: 3px; font-size: 11px; }
+.mechanical-lab-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+.mechanical-lab-flow { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.mechanical-lab :is(button, select) {
+  min-height: 24px;
+  padding: 2px 3px;
+  color: inherit;
+  border: 1px solid #a78b65;
+  border-radius: 3px;
+  background: var(--desk-enamel);
+  box-shadow: inset 0 1px #fff8e7, 0 1px #927a5a;
+  font: inherit;
+}
+.mechanical-lab button { cursor: pointer; }
+.mechanical-lab button:disabled { opacity: .55; cursor: default; }
+html.mobile-table-portrait .mechanical-lab { visibility: hidden; }
+.mechanical-lab button:active:not(:disabled) { transform: translateY(1px); box-shadow: inset 0 1px 2px #8b7657; }
+.mechanical-lab-switch { display: flex; align-items: center; gap: 4px; }
+.mechanical-lab-switch input { accent-color: #647b54; }
+.mechanical-lab output { min-height: 1.3em; padding-inline: 2px; color: #5b4b35; font-size: 11px; }
+
+.mechanical-lab-water {
+  width: 5px;
+  height: 4px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 32% 28%, #ebfffc, #78c5d2 48%, #398092);
+  box-shadow: 0 0 2px #4799a769;
+}
+.mechanical-lab-gift {
+  width: 38px;
+  height: 32px;
+  border: 1px solid #855348;
+  border-radius: 4px;
+  background:
+    linear-gradient(90deg, transparent 42%, #f5d589 43% 58%, transparent 59%),
+    linear-gradient(0deg, transparent 55%, #d6a953 56% 68%, transparent 69%),
+    linear-gradient(#dc9b83, #a86455);
+  box-shadow: inset 0 1px #ffe6b4, inset 0 -4px #63392d4a, 0 3px 8px #33241b5e;
+}

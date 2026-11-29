@@ -63,6 +63,7 @@
   border-radius: 96px;
   --top-seat-offset: 254px;
   --side-seat-inset: 122px;
+  --hole-reveal-advance: 7px;
   background:
     repeating-linear-gradient(131deg, #b5a69112 0 1px, transparent 1px 9px),
     repeating-linear-gradient(43deg, #fffaf240 0 1px, transparent 1px 12px),
@@ -475,7 +476,146 @@
   70% { transform: translateY(.8px) scale(.995); }
   100% { transform: none; }
 }
+#table-container.mechanical-table :is(.card, .mechanical-hole-cover).card-back-default-blue {
+  background: repeating-linear-gradient(45deg, #ac834f 0 2px, #c1a175 2px 4px);
+  border: 1px solid #a48559;
+  box-shadow: inset 0 0 0 2px #ecdbba, 0 2px 0 #c8b89d;
+}
+#table-container.mechanical-table :is(.card, .mechanical-hole-cover).card-back-default-blue::after { display: none; }
 .mechanical-pending { visibility: hidden; }
+.mechanical-hole-cover {
+  position: absolute;
+  z-index: 2;
+  inset: -1px;
+  border-radius: inherit;
+  pointer-events: none;
+}
+.mechanical-table .card[data-hole-lifted] { visibility: hidden; }
+.mechanical-hole-indicator {
+  position: absolute;
+  z-index: 1;
+  bottom: calc(100% + 2px);
+  left: 50%;
+  translate: -50% 0;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 4px 1px 3px;
+  color: #fbefda;
+  background: linear-gradient(#625b50, #443d34);
+  border: 1px solid #987c54;
+  border-radius: 3px;
+  box-shadow: inset 0 1px #b7a4818a, 0 1px 2px #392d215e;
+  font: 700 8px/1.15 system-ui, sans-serif;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.mechanical-hole-indicator::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border: 1px solid #abd1b9;
+  border-radius: 50%;
+  background: radial-gradient(circle at 32% 28%, #eefff5, #8af7d6 38%, #238881 90%);
+  box-shadow: 0 0 3px #4be9d5a3;
+}
+#table-container.mechanical-table #table .my-hand > .card[data-hole-public] {
+  translate: 0 calc(-1 * var(--hole-reveal-advance));
+}
+#table-container.mechanical-table #table .seat-cards > .card[data-hole-public] {
+  border-color: #baa782;
+  box-shadow: inset 0 0 0 2px #fffbef, 0 0 4px #ba9c5b4d, 0 2px 1px #aa9f89;
+}
+.mechanical-hole-confirm {
+  position: absolute;
+  z-index: 3;
+  bottom: calc(100% + 4px);
+  left: 50%;
+  width: 23px;
+  height: 23px;
+  translate: -50% 0;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid #9d8969;
+  border-radius: 5px;
+  background:
+    radial-gradient(circle at 2px 50%, #8c7655 0 .65px, #f8e8cc .75px 1.25px, transparent 1.4px),
+    radial-gradient(circle at calc(100% - 2px) 50%, #8c7655 0 .65px, #f8e8cc .75px 1.25px, transparent 1.4px),
+    linear-gradient(#eee4d2, #d0bfa2);
+  box-shadow: inset 0 1px 2px #725c414f, 0 1px #fff5df;
+  color: #665741;
+  opacity: 0;
+  pointer-events: none;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.mechanical-hole-confirm::before {
+  content: "";
+  grid-area: 1 / 1;
+  width: 15px;
+  height: 17px;
+  border: 1px solid #a58b64;
+  border-radius: 3px;
+  background: repeating-linear-gradient(0deg, transparent 0 2px, #a18b6124 2px 3px),
+    linear-gradient(#fff7e7, #e8d9bd);
+  box-shadow: inset 0 1px #fffdf1, 0 1px #917858;
+}
+.mechanical-hole-confirm::after {
+  content: "";
+  position: absolute;
+  inset: -4px -6px -6px;
+}
+.mechanical-hole-confirm svg {
+  position: relative;
+  grid-area: 1 / 1;
+  width: 11px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.65;
+  stroke-linejoin: round;
+}
+.mechanical-hole-confirm:is(:hover, :focus-visible) {
+  color: #2f746c;
+}
+.mechanical-hole-confirm:is(:hover, :focus-visible) svg {
+  filter: drop-shadow(0 0 2px #82f2cfe0);
+}
+.mechanical-hole-confirm:active svg,
+.mechanical-hole-confirm:active::before {
+  translate: 0 1px;
+}
+.mechanical-hole-confirm:active::before {
+  box-shadow: inset 0 1px 2px #8c76577a;
+}
+@media (hover: hover) {
+  html:not(.mobile-table-device) #table:not([data-hole-touch]) .my-hand > .card:hover > .mechanical-hole-confirm {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+.mechanical-hole-confirm:focus-visible,
+#table .card[data-hole-selected] > .mechanical-hole-confirm {
+  opacity: 1;
+  pointer-events: auto;
+}
+#table .card[data-hole-selected] > .mechanical-hole-confirm::after {
+  inset: -15px -13px -4px;
+}
+#table-container.mechanical-table #table .my-hand > .card:is([data-hole-selected], [data-hole-public]) { z-index: 2; }
+#table-container.mechanical-table #table .my-hand > .card:is([data-hole-public], [data-hole-pending], :has(> .mechanical-hole-confirm)):hover {
+  transform: none;
+}
+.mechanical-hole-shadow {
+  position: absolute;
+  height: 23px;
+  translate: -50% -50%;
+  border-radius: 50%;
+  background: radial-gradient(ellipse, #4b392b91, transparent 69%);
+  pointer-events: none;
+}
+.mechanical-card-spreading { pointer-events: none; }
+.mechanical-card-spreading:first-child { z-index: 1; }
 
 #table-container.mechanical-table #table .seat[data-mechanical-slot] {
   --seat-width: 112px;
@@ -745,6 +885,20 @@
   letter-spacing: .12em;
 }
 .seat[data-mechanical-slot]:not([data-player-id]) .seat-medallion::after { content: "空位"; }
+.mechanical-join-seat {
+  position: absolute;
+  z-index: 3;
+  inset: 0;
+  width: 100%;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+}
+.mechanical-join-seat:is(:hover, :focus-visible) {
+  outline: 1px solid #6b9668;
+  box-shadow: 0 0 7px #56804d55;
+}
 .seat[data-mechanical-slot]:not([data-player-id]) .mechanical-reel {
   background: #59554d;
   color: #a69e8f;
@@ -753,6 +907,9 @@
 #table-container.mechanical-table #table .seat.folded .seat-info {
   opacity: .83;
   filter: contrast(.88) saturate(.66);
+}
+#table-container.mechanical-table #table .seat[data-waiting-for-hand] .seat-medallion {
+  filter: grayscale(1);
 }
 #table-container.mechanical-table #table .seat.disconnected { opacity: .59; }
 .seat.active:not(.folded, .disconnected, [data-turn-warning]) .mechanical-seat-avatar {
@@ -870,7 +1027,9 @@
   transition: none;
 }
 #table-container.mechanical-table #table .seat-cards .card { width: var(--seat-card-width); }
-#table-container.mechanical-table #table .my-hand .card { width: var(--mechanical-card-width); }
+#table-container.mechanical-table #table :is(.my-hand, .mechanical-spectator-hand) .card {
+  width: var(--mechanical-card-width);
+}
 #table-container.mechanical-table #table .mechanical-seat-plate .mechanical-reels {
   min-width: 0;
   margin: 0;
@@ -1179,7 +1338,14 @@
   transform: translateX(-50%);
 }
 .mechanical-chip-labels { z-index: 27; }
-.mechanical-payout { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 32; pointer-events: none; }
+.mechanical-payout {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: calc(100% + var(--reserve-extension, 0px));
+  height: 100%;
+  z-index: 32;
+  pointer-events: none;
+}
 .mechanical-arm-shadow { z-index: 12; overflow: visible; }
 .mechanical-arm { z-index: 28; overflow: visible; }
 .mechanical-moving-cards { z-index: 25; overflow: visible; }
@@ -1233,6 +1399,9 @@
 .mechanical-turnable-card[data-reverse-art] { --arm-front-yaw: 180deg; }
 .mechanical-card-roll-plane > .card-front {
   transform: rotateY(180deg) rotate(var(--arm-front-yaw, 0deg));
+}
+.mechanical-card-roll-plane > .mechanical-hole-initial-face {
+  transform: rotate(var(--arm-front-yaw, 0deg));
 }
 .mechanical-card-roll-plane::after {
   content: "";

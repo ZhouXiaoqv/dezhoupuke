@@ -1,5 +1,5 @@
 const VALUES = [100, 50, 20, 10, 5, 1];
-const INITIAL = [10, 10, 10, 10, 20, 100];
+const INITIAL = [10, 10, 12, 15, 18, 20];
 const INITIAL_TOTAL = 2000;
 const SMALLEST = VALUES.length - 1;
 

@@ -86,7 +86,8 @@ const MechanicalArmMotion = (() => {
    * @typedef {{x?:number,y?:number,angle?:number,lift?:number,extension?:number,park?:boolean}} ArmPose
    * @typedef {{duration:number,easing?:(number[]|function(number):number),
    *   controls?:ArmPose[],rebound?:number,reboundDuration?:number,
-   *   dip?:number,bob?:number,wristAngle?:number,wristDuration?:number,jointPath?:boolean,aligned?:boolean,aim?:boolean,toolOnly?:boolean,
+   *   dip?:number,bob?:number,shake?:number,wristAngle?:number,wristDuration?:number,jointPath?:boolean,
+   *   aligned?:boolean,aim?:boolean,toolOnly?:boolean,syncJoints?:boolean,
    *   wristEasing?:(number[]|function(number):number),state?:"moving"|"holding"|"returning"}} ArmMove
    *
    * The driver accepts Cartesian targets or the built-in parking pose. The tip and
@@ -138,7 +139,7 @@ const MechanicalArmMotion = (() => {
     }
 
     function servo(time, lag) {
-      const delay = command => command?.toolOnly ? 0 : command?.aligned ? followDelay : lag;
+      const delay = command => command?.toolOnly || command?.syncJoints ? 0 : command?.aligned ? followDelay : lag;
       const command = motions.findLast(move => move.start + delay(move) <= time);
       return sampleCommand(command, time - delay(command));
     }
@@ -157,12 +158,48 @@ const MechanicalArmMotion = (() => {
       return tick(time);
     }
 
+    function currentJoints(time) {
+      const [main, elbow, wrist] = [servo(time, 0), servo(time, elbowDelay), servo(time, wristDelay)];
+      return { ...main, elbow: elbow.elbow, angle: wrist.angle, extension: wrist.extension, lift: wrist.lift };
+    }
+
+    // Drive independent joints about the pinned shoulder. Wrist angles here are relative to the forearm.
+    function articulate(pose, { duration, timing = {}, shake = 0 }, time) {
+      const from = currentJoints(time);
+      const wrist = from.angle - from.shoulder - from.elbow;
+      const travel = (key, start, end) => {
+        const [at, until] = timing[key] ?? [0, 1];
+        return t => {
+          const p = clamp((t - at) / (until - at));
+          return mix(start, end, p * p * (3 - 2 * p));
+        };
+      };
+      const shoulder = travel("shoulder", from.shoulder,
+        from.shoulder + angleDelta(from.shoulder, pose.shoulder ?? from.shoulder));
+      const elbow = travel("elbow", from.elbow, Math.min(-limits[0], Math.max(-limits[1], pose.elbow ?? from.elbow)));
+      const wristTurn = travel("wrist", wrist, wrist + angleDelta(wrist, pose.wrist ?? wrist));
+      const upper = travel("upper", from.upper, Math.max(upperMin, Math.min(upperMax, pose.upper ?? from.upper)));
+      const lift = travel("lift", from.lift, pose.lift ?? from.lift);
+      const extension = travel("extension", from.extension, Math.max(0, Math.min(wristStroke, pose.extension ?? from.extension)));
+      const steps = Math.ceil(duration / 5);
+      const knots = Array.from({ length: steps + 1 }, (_, index) => {
+        const t = index / steps;
+        const tension = shake * Math.sin(t * Math.PI * 8) * Math.sin(t * Math.PI);
+        const shoulderAngle = shoulder(t) + tension;
+        const elbowAngle = elbow(t);
+        return { shoulder: shoulderAngle, elbow: elbowAngle, upper: upper(t),
+          angle: shoulderAngle + elbowAngle + wristTurn(t), lift: lift(t), extension: extension(t), park: 0 };
+      });
+      slideTo(slideAt(time), 1, time);
+      motions.push({ start: time, span: duration, knots, state: "moving", syncJoints: true });
+    }
+
     /** @param {ArmPose} pose @param {ArmMove} options */
     function move(pose, options, time) {
-      const [main, elbow, wrist] = [servo(time, 0), servo(time, elbowDelay), servo(time, wristDelay)];
-      const from = { ...main, elbow: elbow.elbow, angle: wrist.angle, extension: wrist.extension, lift: wrist.lift };
+      const from = currentJoints(time);
       const start = forward(shoulderAt(time), from, from, from).pose;
-      const { duration, controls, dip = 0, bob = 0, rebound = 0, reboundDuration = duration, state = "moving" } = options;
+      const { duration, controls, dip = 0, bob = 0, shake = 0,
+        rebound = 0, reboundDuration = duration, state = "moving" } = options;
       const target = { ...start, ...pose, angle: options.wristAngle ?? pose.angle ?? start.angle,
         extension: Math.max(0, Math.min(wristStroke, pose.extension ?? start.extension)) };
       const curve = easing(options.easing);
@@ -171,7 +208,7 @@ const MechanicalArmMotion = (() => {
       const span = Math.max(1, duration, wristDuration, rebound ? reboundDuration : 0);
       if (state === "returning") slideTo(pose.park ? parkRail : 0, Math.min(350, duration), time);
       else if (options.aim) aimAt(target, duration, time);
-      const followsPath = pose.x !== undefined || pose.y !== undefined || bob || dip || target.angle !== start.angle;
+      const followsPath = pose.x !== undefined || pose.y !== undefined || bob || dip || shake || target.angle !== start.angle;
       const jointPath = options.jointPath || from.park;
       const endRoot = shoulderAt(time + duration);
       const end = followsPath && !pose.park ? solve(endRoot, target) : from;
@@ -195,7 +232,8 @@ const MechanicalArmMotion = (() => {
         } else if (followsPath) {
           const point = jointPath ? target : interpolate(start, target, t, controls);
           const y = point.y + dip * Math.sin(Math.PI * clamp((progress - .25) / .75)) -
-            bob * Math.sin(progress * Math.PI) ** 2;
+            bob * Math.sin(progress * Math.PI) ** 2 +
+            shake * Math.sin(progress * Math.PI * 8) * Math.sin(progress * Math.PI);
           const goal = solve(jointPath ? endRoot : shoulderAt(time + elapsed),
             { x: point.x, y, angle: jointPath ? target.angle : angle, lift: target.lift,
               extension: jointPath ? target.extension : extension }, minBend, maxBend);
@@ -207,7 +245,8 @@ const MechanicalArmMotion = (() => {
         next.angle += rebound * damped;
         knots.push(next);
       }
-      motions.push({ start: time, span, knots, state, aligned: options.aligned, toolOnly: options.toolOnly });
+      motions.push({ start: time, span, knots, state, aligned: options.aligned,
+        toolOnly: options.toolOnly, syncJoints: options.syncJoints });
     }
 
     function configuration(time) {
@@ -219,7 +258,7 @@ const MechanicalArmMotion = (() => {
       const near = configuration(time - 10).pose;
       const far = configuration(time + 10).pose;
       const latest = motions.at(-1);
-      const active = !!latest && time < latest.start + latest.span + (latest.toolOnly ? 0 : followDelay);
+      const active = !!latest && time < latest.start + latest.span + (latest.toolOnly || latest.syncJoints ? 0 : followDelay);
       const dx = far.x - near.x, dy = far.y - near.y;
       const length = Math.hypot(dx, dy);
       const bearing = now.pose.angle * radians;
@@ -237,7 +276,8 @@ const MechanicalArmMotion = (() => {
       move({ extension }, { duration, toolOnly: true, easing: [.4, 0, .2, 1] }, time);
     }
 
-    return { resize, reset, move, extend, slideTo, tick, get pose() { return output?.pose; }, followDelay };
+    return { resize, reset, move, articulate, extend, slideTo, tick, poseAt: time => configuration(time).pose,
+      get pose() { return output?.pose; }, followDelay };
   }
 
   return { create, easing, interpolate, angleDelta, advance, tubes, strokes, forearm, tool, jawReach, wristStroke };
@@ -474,6 +514,7 @@ function createMechanicalArmRig(svg, shadow, base) {
   const ejector = svgElement(head, "g", { class: "arm-ejector" });
   rect(ejector, 5, -1.55, 10.6, 3.1, 1.2, chrome, "#5b4d3f");
   rect(ejector, 13.4, -2.05, 2.7, 4.1, .8, chrome, "#5b4d3f");
+  svgElement(head, "circle", { cx: 11, r: 2.05, fill: "#312720", stroke: "#b08b61", "stroke-width": .75 });
   const jaws = [-1, 1].map(sign => {
     const jaw = svgElement(head, "g", { class: "arm-jaw" });
     svgElement(jaw, "path", { d: `M1 ${-sign * 3}H14L20 ${sign * 1.7}L18 ${sign * 3.1}H10L7 ${sign * 2}H1Z`,
@@ -626,8 +667,8 @@ function createMechanicalArmRig(svg, shadow, base) {
     project(bodyShadow, joints, pose.angle, altitude, 1.8 + altitude * .33, Math.max(.11, .26 - altitude * .007));
   }
 
-  function hardware({ stage = "idle", lamp = "", hatch, feed = false, press = false, eject = false, jawDeadline } = {}, now = performance.now()) {
-    const [openness, duration] = apertures[stage];
+  function hardware({ stage = "idle", lamp = "", hatch, feed = false, press = false, eject = false, jawDeadline, aperture } = {}, now = performance.now()) {
+    const [openness, duration] = aperture === undefined ? apertures[stage] : [aperture, 65];
     if (jawMove.to !== openness) {
       jawMove = { from: jawAt(now), to: openness, start: Math.max(now, (jawDeadline ?? now) - duration), duration };
     }

@@ -1,0 +1,225 @@
+/* The printer and archive share the same paper surface and finish. */
+[data-receipt-theme="ROYAL_FLUSH"] {
+  --receipt-bg: radial-gradient(ellipse at 49% 42%, #1e1d1a, #161618 76%);
+  --receipt-texture: url("../assets/receipts/paper-grain.svg") left top / 144px 144px repeat;
+  --receipt-watermark: url("../assets/receipts/royal-flush.svg");
+  --receipt-ink-primary: #f3df9b;
+  --receipt-ink-secondary: #c5a866;
+  --receipt-ink-body: #eae0c8;
+  --receipt-border: #9e8242;
+  --receipt-divider: #9e8242a8;
+  --receipt-inner-shadow: inset 0 0 0 2.5px #87642185, inset 0 0 24px #0e0d0d58;
+  --receipt-button: linear-gradient(#352e22, #242018);
+  --receipt-button-hover: #443721;
+  --receipt-button-pressed: #241d12;
+  --receipt-button-disabled: #252219;
+  --receipt-winner: #cfad4733;
+}
+
+[data-receipt-theme="STRAIGHT_FLUSH"] {
+  --receipt-bg: radial-gradient(ellipse at 50% 46%, #162840, #0e1a2b 83%);
+  --receipt-texture:
+    linear-gradient(90deg, #94c5ff14 1px, transparent 1px) center / 40px 40px,
+    linear-gradient(0deg, #94c5ff14 1px, transparent 1px) center / 40px 40px,
+    linear-gradient(90deg, #94c5ff08 1px, transparent 1px) center / 10px 10px,
+    linear-gradient(0deg, #94c5ff08 1px, transparent 1px) center / 10px 10px;
+  --receipt-watermark: url("../assets/receipts/straight-flush.svg");
+  --receipt-ink-primary: #ebf4ff;
+  --receipt-ink-secondary: #7fa6c9;
+  --receipt-ink-body: #d0e2f5;
+  --receipt-pot-ink: #d0e2f5;
+  --receipt-border: #8fb8de;
+  --receipt-divider: #7fa6c999;
+  --receipt-inner-shadow: inset 0 0 0 1px #91aed46b, inset 0 0 24px #0c192c91;
+  --receipt-button: linear-gradient(#273e58, #192c42);
+  --receipt-button-hover: #344e68;
+  --receipt-button-pressed: #142337;
+  --receipt-button-disabled: #192a3d;
+  --receipt-winner: #84b9ef29;
+}
+
+[data-receipt-theme="FOUR_OF_A_KIND"] {
+  --receipt-bg: radial-gradient(ellipse at 50% 43%, #f7ebd2 19%, #e6d1a5 90%);
+  --receipt-texture: repeating-linear-gradient(0deg, #9c753614 0 1px, transparent 1px 4px);
+  --receipt-watermark: url("../assets/receipts/four-of-a-kind.svg");
+  --receipt-ink-primary: #2c2214;
+  --receipt-ink-secondary: #4a3b26;
+  --receipt-ink-body: #3b2b18;
+  --receipt-border: #8e6d38;
+  --receipt-divider: #4a3b2659;
+  --receipt-inner-shadow: inset 0 0 0 1px #9973389e, inset 0 0 24px #a7813a4d;
+  --receipt-button: linear-gradient(#f8ebc8, #ebd3a5);
+  --receipt-button-hover: #fff3d6;
+  --receipt-button-pressed: #e1c48d;
+  --receipt-button-disabled: #e4cfa9;
+  --receipt-winner: #ab926433;
+}
+
+[data-receipt-theme="MASSIVE_POT"] {
+  --receipt-bg: radial-gradient(ellipse at 51% 44%, #e3d2be 22%, #cbb499 86%);
+  --receipt-texture:
+    url("../assets/receipts/paper-grain.svg") left top / 82px 224px repeat,
+    repeating-linear-gradient(101deg, #6a422113 0 .5px, transparent 1px 3px, #6a422113 4px 4.5px, transparent 5px 8px);
+  --receipt-watermark: url("../assets/receipts/massive-pot.svg");
+  --receipt-ink-primary: #a8281e;
+  --receipt-ink-secondary: #563b30;
+  --receipt-ink-body: #1f1d1b;
+  --receipt-imprint-ink: #1f1d1b;
+  --receipt-border: #9e2a22;
+  --receipt-divider: #78372c75;
+  --receipt-foil-teeth: repeating-linear-gradient(125deg, #a8281e 0 7px, #2b2623 7px 14px);
+  --receipt-inner-shadow: inset 0 0 0 1px #7041309c, inset 0 0 26px #6a3f31a8;
+  --receipt-button: linear-gradient(#e7d4bc, #d8bca0);
+  --receipt-button-hover: #f1dec4;
+  --receipt-button-pressed: #cfac8d;
+  --receipt-button-disabled: #d5b79e;
+  --receipt-winner: #b046342e;
+}
+
+[data-receipt-theme] {
+  --receipt-foil-reflection: linear-gradient(130deg, transparent 8%, #21150812 22%, transparent 35%,
+    color-mix(in srgb, var(--receipt-foil-sheen) 36%, transparent) 43%, var(--receipt-foil-sheen) 52% 53.5%,
+    color-mix(in srgb, var(--receipt-foil-sheen) 58%, transparent) 56%, transparent 65%,
+    #21150812 80%, transparent 94%);
+  --receipt-foil-impression: color-mix(in srgb, var(--receipt-foil-highlight) 32%, transparent);
+}
+
+.mechanical-receipt[data-receipt-theme] {
+  --foil-side-width: 16px;
+  --foil-end-width: 8px;
+  color: var(--receipt-ink-body);
+}
+.receipt-archive-miniature[data-receipt-theme] {
+  --foil-side-width: 3px;
+  --foil-end-width: 4px;
+}
+.receipt-archive-miniature-detailed[data-receipt-theme] {
+  --foil-side-width: 5px;
+  --foil-end-width: 5px;
+}
+.receipt-archive-detail .mechanical-receipt[data-receipt-theme] {
+  --foil-side-width: clamp(11px, 3.75vw, 16px);
+}
+.mechanical-receipt[data-receipt-theme] .mechanical-receipt-stock {
+  /* Finish above the stock and below the printed watermark, cards and ink. */
+  background:
+    var(--receipt-watermark) center 54% / min(78%, 340px) auto no-repeat,
+    var(--receipt-texture),
+    var(--receipt-foil-reflection) center / 100% 100% no-repeat,
+    var(--receipt-bg);
+  box-shadow: var(--receipt-inner-shadow);
+}
+.mechanical-receipt[data-receipt-theme] .mechanical-receipt-stock::after {
+  --foil-fold: var(--receipt-foil-shadow) 0 6%, var(--receipt-foil-highlight) 16%,
+    var(--receipt-foil-metal) 27% 47%,
+    color-mix(in srgb, var(--receipt-foil-metal) 45%, var(--receipt-foil-highlight)) 55%,
+    var(--receipt-foil-shadow) 73%, var(--receipt-foil-highlight) 81% 90%,
+    var(--receipt-foil-metal) 95%, var(--receipt-foil-shadow) 100%;
+  --foil-brushing: repeating-linear-gradient(133deg, #fff3 0 .65px, transparent .85px 2.2px,
+    #1b150c30 2.4px 2.9px, transparent 3.2px 4px);
+  --foil-side-light: linear-gradient(154deg, #17110b38, transparent 27%,
+    color-mix(in srgb, var(--receipt-foil-highlight) 38%, transparent) 42%, transparent 54%,
+    #24140930 70%, transparent 86%);
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  /* The paper mask cuts the horizontal teeth through the foil, including at the corners. */
+  background:
+    var(--foil-brushing) top / 100% var(--foil-end-width) no-repeat,
+    var(--foil-brushing) bottom / 100% var(--foil-end-width) no-repeat,
+    var(--receipt-foil-teeth, linear-gradient(to bottom, var(--foil-fold))) top / 100% var(--foil-end-width) no-repeat,
+    var(--receipt-foil-teeth, linear-gradient(to top, var(--foil-fold))) bottom / 100% var(--foil-end-width) no-repeat,
+    var(--foil-brushing) left / var(--foil-side-width) 100% no-repeat,
+    var(--foil-brushing) right / var(--foil-side-width) 100% no-repeat,
+    var(--foil-side-light) left / var(--foil-side-width) 100% no-repeat,
+    var(--foil-side-light) right / var(--foil-side-width) 100% no-repeat,
+    linear-gradient(to right, var(--foil-fold)) left / var(--foil-side-width) 100% no-repeat,
+    linear-gradient(to left, var(--foil-fold)) right / var(--foil-side-width) 100% no-repeat;
+}
+.mechanical-receipt[data-receipt-theme] .mechanical-receipt-heading {
+  border-color: var(--receipt-border);
+  box-shadow: 0 1px var(--receipt-foil-impression);
+}
+.mechanical-receipt[data-receipt-theme] .mechanical-receipt-heading h2 {
+  color: var(--receipt-ink-primary);
+  text-shadow: 0 1px var(--receipt-foil-impression), 0 -1px #14100f30;
+}
+.mechanical-receipt[data-receipt-theme] :is(.mechanical-receipt-serial, .mechanical-receipt-imprint,
+    .mechanical-receipt-identity small, .mechanical-receipt-balance small, .mechanical-result-board) {
+  color: var(--receipt-ink-secondary);
+}
+.mechanical-receipt[data-receipt-theme] .mechanical-receipt-pot { color: var(--receipt-pot-ink, var(--receipt-ink-primary)); }
+.mechanical-receipt[data-receipt-theme] .mechanical-receipt-imprint {
+  color: var(--receipt-imprint-ink, var(--receipt-ink-secondary));
+}
+.mechanical-receipt[data-receipt-theme] :is(.mechanical-result-board, .mechanical-result-players li, .mechanical-receipt-footer) {
+  border-color: var(--receipt-divider);
+}
+.mechanical-receipt[data-receipt-theme] .mechanical-result-winner {
+  background: linear-gradient(90deg, transparent, var(--receipt-winner) 12% 88%, transparent);
+  color: var(--receipt-ink-body);
+}
+.mechanical-receipt[data-receipt-theme] :is(.mechanical-result-winner .mechanical-receipt-balance, .mechanical-receipt-stamp) {
+  color: var(--receipt-ink-primary);
+  border-color: var(--receipt-border);
+}
+.mechanical-receipt[data-receipt-theme] .card-front { background: #fffefa; }
+.mechanical-receipt[data-receipt-theme] .mechanical-receipt-barcode {
+  color: var(--receipt-ink-body);
+  background: repeating-linear-gradient(90deg, currentColor 0 1px, transparent 1px 3px, currentColor 3px 5px,
+    transparent 5px 6px, currentColor 6px 7px, transparent 7px 9px, currentColor 9px 12px, transparent 12px 14px);
+}
+.mechanical-receipt[data-receipt-theme] :is(.mechanical-keepsake-seal, .mechanical-receipt-next,
+    .mechanical-receipt-show, .mechanical-receipt-archive) {
+  color: var(--receipt-ink-primary);
+  border-color: var(--receipt-border);
+  background: var(--receipt-button);
+  box-shadow: inset 0 1px 0 var(--receipt-divider), 0 1px 1px #14100f38;
+  text-shadow: none;
+}
+.mechanical-receipt[data-receipt-theme] button:not(:disabled):hover { background: var(--receipt-button-hover); }
+.mechanical-receipt[data-receipt-theme] button:not(:disabled):active {
+  background: var(--receipt-button-pressed);
+  transform: translateY(1px);
+  box-shadow: none;
+}
+.mechanical-receipt[data-receipt-theme] button:focus-visible { outline: 1px solid var(--receipt-ink-primary); outline-offset: 2px; }
+.mechanical-receipt[data-receipt-theme] button:disabled {
+  background: var(--receipt-button-disabled);
+  color: var(--receipt-ink-secondary);
+  opacity: 1;
+}
+
+.mechanical-receipt[data-receipt-theme="STRAIGHT_FLUSH"]:not(.receipt-archive-miniature) .mechanical-receipt-heading::before {
+  content: "";
+  position: absolute;
+  top: 9px;
+  inset-inline: 22px;
+  height: 6px;
+  pointer-events: none;
+  opacity: .66;
+  background:
+    repeating-linear-gradient(90deg, #a5d2ff 0 1px, transparent 1px 40px) top / 100% 6px no-repeat,
+    repeating-linear-gradient(90deg, #a5d2ff 0 1px, transparent 1px 5px) top / 100% 3px no-repeat;
+  border-top: 1px solid var(--receipt-divider);
+}
+.mechanical-receipt[data-receipt-theme="MASSIVE_POT"] .mechanical-receipt-pot {
+  outline: 1px solid var(--receipt-border);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px #9e2a2229;
+}
+.mechanical-receipt[data-receipt-theme="MASSIVE_POT"] .mechanical-receipt-footer {
+  position: relative;
+  border-top: 1px dashed var(--receipt-border);
+}
+.mechanical-receipt[data-receipt-theme="MASSIVE_POT"]:not(.receipt-archive-miniature) .mechanical-receipt-footer::before {
+  content: "HIGH-STAKES // OVERLOAD";
+  position: absolute;
+  right: 0;
+  bottom: 100%;
+  color: var(--receipt-ink-primary);
+  font-size: 7px;
+  letter-spacing: .08em;
+  pointer-events: none;
+}

@@ -2,7 +2,7 @@
  * Room Manager - handles room lifecycle, player assignment, and game orchestration
  */
 
-const { Game, START_STACK } = require('./game');
+const { Game, START_STACK, evaluateHand } = require('./game');
 const { startingChips } = require('./chips');
 const crypto = require('crypto');
 const logger = require('./logger');
@@ -13,6 +13,8 @@ const MAX_PLAYERS = 8;
 const MECHANICAL_MAX_PLAYERS = 9;
 const MECHANICAL_NEXT_HAND_MS = 20_000;
 const RECEIPT_READY_TIMEOUT_MS = 20_000;
+const KEEPSAKE_RANK_TYPES = { 7: 'FOUR_OF_A_KIND', 8: 'STRAIGHT_FLUSH', 9: 'ROYAL_FLUSH' };
+const KEEPSAKE_PRIORITY = ['ROYAL_FLUSH', 'STRAIGHT_FLUSH', 'FOUR_OF_A_KIND', 'MASSIVE_POT'];
 
 class Room {
   constructor(code, hostId, hostName, hostWs, options = {}) {
@@ -87,7 +89,10 @@ class Room {
       name,
       ws,
       stack: this.startStack,
-      ...(this.tableStyle === 'mechanical' && { chips: startingChips(this.startStack) }),
+      ...(this.tableStyle === 'mechanical' && {
+        chips: startingChips(this.startStack),
+        ...(this.game?.handNum && { joinsFromHand: this.game.handNum + 1 }),
+      }),
       ready: isBot,
       isBot,
       connected: true,
@@ -102,6 +107,8 @@ class Room {
     this.updateScoreIdentity(player);
 
     this.broadcast('room:playerJoined', {
+      code: this.code,
+      tableStyle: this.tableStyle,
       playerId: id,
       name,
       playerCount: this.players.size,
@@ -153,6 +160,8 @@ class Room {
     });
 
     this.broadcast('room:spectatorJoined', {
+      code: this.code,
+      tableStyle: this.tableStyle,
       playerId: id,
       name,
       spectatorCount: this.spectators.size,
@@ -184,10 +193,62 @@ class Room {
 
     ws.send(JSON.stringify({ type: 'room:players', data: this.getPlayerList() }));
 
-    if (this.game && this.gameRunning) {
+    if (this.game && this.gameRunning && this.tableStyle !== 'mechanical') {
       const state = this.game.getStateForSpectator();
       ws.send(JSON.stringify({ type: 'game:state', data: state }));
     }
+  }
+
+  maskHostHand(state) {
+    return {
+      ...state,
+      players: state.players.map(player => player.id === this.hostId
+        ? { ...player, hand: player.hand.map((card, index) => index === player.shownHoleIndex ? card : null) }
+        : player),
+    };
+  }
+
+  getSpectatorGameState(game) {
+    const state = game.getStateForSpectator();
+    return this.tableStyle === 'mechanical' ? this.maskHostHand(state) : state;
+  }
+
+  isWaitingForHand(player) {
+    return !!this.game && player?.joinsFromHand > this.game.handNum;
+  }
+
+  sendMechanicalTableState(ws) {
+    if (this.tableStyle !== 'mechanical') return;
+    const player = this.players.get(ws._playerId);
+    const seated = player?.ws === ws;
+    const waiting = seated && this.isWaitingForHand(player);
+    let state;
+    if (this.game) {
+      state = seated && !waiting ? this.game.getStateForPlayer(player.id) : this.getSpectatorGameState(this.game);
+      if (waiting) {
+        delete state.isSpectatorView;
+        // An account can leave and take another seat before its previous hand ends.
+        const previousSeat = state.players.find(entry => entry.id === player.id);
+        if (previousSeat) {
+          previousSeat.hand = [];
+          previousSeat.folded = true;
+        }
+      }
+    } else {
+      state = {
+        tableStyle: this.tableStyle, sb: this.sb, bb: this.bb, handNum: this.handNum,
+        phase: 'idle', players: [], community: [], pot: 0, currentIdx: -1,
+      };
+    }
+    if (seated && !state.myChips) state.myChips = player.chips.slice();
+    if (!seated) state.isSpectatorView = true;
+    ws.send(JSON.stringify({ type: 'game:state', data: state }));
+  }
+
+  sendMechanicalInteractionState(ws, message) {
+    if (this.tableStyle !== 'mechanical' || this.players.get(ws._playerId)?.ws !== ws) return;
+    const state = this.userStore?.mechanicalInteractionState(ws._username);
+    if (state) ws.send(JSON.stringify({ type: 'room:mechanicalInteractionState', data: { code: this.code, ...state, message } }));
   }
 
   disconnectPlayer(id) {
@@ -302,7 +363,7 @@ class Room {
     this.broadcastPlayerList();
     this.broadcastScoreboard();
 
-    if (this.game && this.gameRunning) {
+    if (this.game && this.gameRunning && !this.isWaitingForHand(player)) {
       this.game.handleReconnect(id, ws);
     }
 
@@ -402,27 +463,47 @@ class Room {
       if (type === 'game:handEnd' && this.tableStyle === 'mechanical') {
         const id = crypto.randomUUID();
         const waiting = new Set([...this.players.values()]
-          .filter(p => p.connected && !p.isBot && p.ws?.readyState === 1).map(p => p.id));
+          .filter(p => p.connected && !p.isBot && p.ws?.readyState === 1 &&
+            !this.isWaitingForHand(p) &&
+            game.players.some(active => active.id === p.id)).map(p => p.id));
         const showHandPlayerIds = game.players.filter(p => !p.isBot && p.hand.length === 2 &&
           (p.folded || (game.phase !== 'showdown' && game.winners.some(winner => winner.id === p.id))))
           .map(p => p.id);
         const settlement = { ...data, winners: data.winners.map(winner => ({ ...winner })), showHandPlayerIds };
-        this.nextReceipt = { id, waiting, ready: new Set(), snapshot: game.getStateForSpectator(), settlement };
-        data = { ...settlement, receiptId: id };
+        const snapshot = game.getStateForSpectator();
+        const keepsakes = this.collectKeepsakeReceipts(game, id, snapshot);
+        if (keepsakes.length) {
+          const featured = keepsakes.reduce((best, entry) =>
+            KEEPSAKE_PRIORITY.indexOf(entry.triggerType) < KEEPSAKE_PRIORITY.indexOf(best.triggerType) ? entry : best);
+          settlement.keepsake = { ...featured, recipients: keepsakes.map(({ ownerId, name, stamp }) => ({ ownerId, name, stamp })) };
+        }
+        const receipt = this.nextReceipt = {
+          id, waiting, ready: new Set(), snapshot, settlement,
+          approvers: keepsakes.map(entry => entry.ownerId), votes: new Set(),
+        };
+        data = { ...settlement, receiptId: id, nextHand: this.receiptVotes(receipt) };
       }
       this.broadcast(type, data);
     };
 
     game.broadcastState = () => {
-      for (const p of game.players) {
-        if (p._ws && p.connected && p._ws.readyState === 1) {
-          const state = game.getStateForPlayer(p.id);
-          p._ws.send(JSON.stringify({ type: 'game:state', data: state }));
+      if (this.tableStyle === 'mechanical') {
+        for (const player of this.players.values()) {
+          if (player.connected && player.ws?.readyState === 1) {
+            this.sendMechanicalTableState(player.ws);
+          }
+        }
+      } else {
+        for (const p of game.players) {
+          if (p._ws && p.connected && p._ws.readyState === 1) {
+            const state = game.getStateForPlayer(p.id);
+            p._ws.send(JSON.stringify({ type: 'game:state', data: state }));
+          }
         }
       }
 
       if (this.spectators.size > 0) {
-        const specState = game.getStateForSpectator();
+        const specState = this.getSpectatorGameState(game);
         const msg = JSON.stringify({ type: 'game:state', data: specState });
         for (const spectator of this.spectators.values()) {
           if (spectator.ws && spectator.ws.readyState === 1) spectator.ws.send(msg);
@@ -469,7 +550,12 @@ class Room {
       deadline: receipt.deadline ?? null,
       remainingMs: receipt.deadline ? Math.max(0, receipt.deadline - Date.now()) : null,
       canStart: this.canStartHand(),
+      nextHand: this.receiptVotes(receipt),
     };
+  }
+
+  receiptVotes(receipt) {
+    return { approvers: receipt.approvers, confirmed: [...receipt.votes] };
   }
 
   startNextHandCountdown(receipt) {
@@ -477,6 +563,10 @@ class Room {
     const duration = receipt ? MECHANICAL_NEXT_HAND_MS : 15_000;
     if (receipt) {
       clearTimeout(receipt.timer);
+      if (receipt.approvers.length && receipt.votes.size === receipt.approvers.length && this.canStartHand()) {
+        this.startGame(this.hostId);
+        return;
+      }
       receipt.deadline = Date.now() + duration;
     }
     this.nextHandTimer = setTimeout(() => {
@@ -492,10 +582,56 @@ class Room {
     if (!receipt) return;
     const player = this.players.get(ws._playerId);
     const chips = !ws.isSpectator && player?.ws === ws ? player.chips : undefined;
+    const ownsKeepsake = !!(chips && this.userStore?.getKeepsake(ws._username, receipt.id));
     ws.send(JSON.stringify({ type: 'game:receipt', data: {
-      ...this.receiptClock(receipt), hostId: this.hostId, snapshot: receipt.snapshot, settlement: receipt.settlement,
+      ...this.receiptClock(receipt), hostId: this.hostId,
+      snapshot: ws.isSpectator ? this.maskHostHand(receipt.snapshot) : receipt.snapshot,
+      settlement: receipt.settlement, ownsKeepsake,
       ...(chips && { myChips: chips.slice() }),
     }}));
+  }
+
+  collectKeepsakeReceipts(game, id, snapshot) {
+    const keepsakes = [];
+    if (!this.userStore || game.players.some(player => player.isBot)) return keepsakes;
+    const won = new Map(game.winners.map(entry => [entry.id, entry]));
+    const returned = new Map(game.refunds.map(entry => [entry.id, entry.amount]));
+    const recordedAt = Date.now();
+    const results = snapshot.players.map(player => ({
+      id: player.id, name: player.name, folded: player.folded, handRank: player.handRank,
+      totalBet: player.totalBet, hand: [],
+      delta: (won.get(player.id)?.amount ?? 0) + (returned.get(player.id) ?? 0) - player.totalBet,
+    }));
+    const settlement = {
+      winners: game.winners.map(({ id, name, amount, hand }) => ({ id, name, amount, hand })),
+      refunds: game.refunds.map(({ id, amount }) => ({ id, amount })),
+    };
+    for (const player of game.players) {
+      if (!player._username || player.hand.length !== 2) continue;
+      const award = won.get(player.id);
+      const matchedBet = player.totalBet - (returned.get(player.id) ?? 0);
+      const net = (award?.amount ?? 0) - matchedBet;
+      const rank = award || game.showdownRanks?.has(player.id)
+        ? evaluateHand([...player.hand, ...game.community]) : null;
+      const triggerType = KEEPSAKE_RANK_TYPES[rank?.rank] ?? (award && net >= 2000 ? 'MASSIVE_POT' : null);
+      const stamp = triggerType === 'MASSIVE_POT' ? '大底池制霸' : rank?.name;
+      if (!triggerType) continue;
+      const record = {
+        id, recordedAt, roomCode: this.code, triggerType, stamp, net, ownerId: player.id, settlement,
+        snapshot: {
+          handNum: snapshot.handNum, phase: snapshot.phase, pot: snapshot.pot, community: snapshot.community,
+          dealerIdx: snapshot.dealerIdx, sbIdx: snapshot.sbIdx, bbIdx: snapshot.bbIdx,
+          players: results.map(row => row.id === player.id ? { ...row, hand: player.hand.slice() } : row),
+        },
+      };
+      const saved = this.userStore.saveKeepsake(player._username, record);
+      // The table receives only the printed theme and its owner, never the archive snapshot.
+      keepsakes.push({ ownerId: player.id, name: player.name, triggerType, stamp, recordedAt, roomCode: this.code });
+      if (saved && this.players.get(player.id)?.ws?._username === player._username) {
+        this.sendTo(player.id, 'archive:earned', { code: this.code, record });
+      }
+    }
+    return keepsakes;
   }
 
   skipReceiptView(playerId, ws) {
@@ -515,26 +651,44 @@ class Room {
   handleReceiptShowHand(playerId, receiptId) {
     const receipt = this.nextReceipt;
     const seated = this.players.get(playerId);
-    if (!receipt || receipt.id !== receiptId || this.gameRunning || !seated?.connected || seated.isBot) return;
+    if (!receipt || receipt.id !== receiptId || this.gameRunning || !seated?.connected || seated.isBot ||
+        this.isWaitingForHand(seated)) return;
     if (receipt.deadline && Date.now() >= receipt.deadline) return;
     if (!receipt.settlement.showHandPlayerIds.includes(playerId)) return;
     const printedPlayer = receipt.snapshot.players.find(p => p.id === playerId);
     const player = this.game.players.find(p => p.id === playerId);
-    if (!printedPlayer || !player || printedPlayer.hand.some(Boolean)) return;
+    if (!printedPlayer || !player || printedPlayer.hand.filter(Boolean).length === 2) return;
     printedPlayer.hand = player.hand.slice();
     const award = receipt.settlement.winners.find(winner => winner.id === playerId);
     if (award) award.revealedRank = this.game.getRevealedRank(player.hand);
     this.broadcast('game:handShown', {
       receiptId, playerId, name: printedPlayer.name, hand: printedPlayer.hand, rank: award?.revealedRank,
-    });
+    }, { toSpectators: playerId !== this.hostId });
   }
 
   handleNextHand(playerId, receiptId) {
-    if (playerId !== this.hostId || this.gameRunning) return;
+    if (this.gameRunning) return;
     const receipt = this.nextReceipt;
     if (receipt ? receipt.id !== receiptId || !receipt.ready.has(playerId) : !this.nextHandTimer) return;
-    if (this.canStartHand()) this.startGame(playerId);
+    if (receipt?.approvers.length) {
+      if (!receipt.approvers.includes(playerId) || !this.players.get(playerId)?.connected || receipt.votes.has(playerId)) return;
+      receipt.votes.add(playerId);
+      if (receipt.deadline && receipt.votes.size === receipt.approvers.length && this.canStartHand()) {
+        this.startGame(this.hostId);
+      } else {
+        this.broadcast('game:receiptProgress', this.receiptClock(receipt));
+      }
+      return;
+    }
+    if (playerId !== this.hostId) return;
+    if (this.canStartHand()) this.startGame(this.hostId);
     else this.sendTo(playerId, 'room:error', { message: '至少需要 2 名玩家' });
+  }
+
+  resumeExpiredMechanicalCountdown() {
+    if (this.nextHandTimer || !this.nextReceipt?.deadline ||
+        Date.now() < this.nextReceipt.deadline || !this.canStartHand()) return;
+    this.startGame(this.hostId);
   }
 
   settleFinishedHand() {
@@ -558,7 +712,7 @@ class Room {
         refilled: finalStack <= 0,
         nextStack: finalStack <= 0 ? this.startStack : finalStack,
       });
-      if (rp) {
+      if (rp && !this.isWaitingForHand(rp)) {
         const refill = gp.stack <= 0;
         const nextStack = refill ? this.startStack : gp.stack;
         rp.stack = nextStack;
@@ -664,12 +818,12 @@ class Room {
 
   handlePlayerAction(playerId, actionData) {
     if (!this.game || !this.gameRunning) return;
-    if (this.spectators.has(playerId)) return;
+    if (this.spectators.has(playerId) || this.isWaitingForHand(this.players.get(playerId))) return;
     this.game.handleAction(playerId, actionData);
   }
 
   handleCardsReady(playerId, id) {
-    if (this.gameRunning) this.game?.acknowledgeCards(playerId, id);
+    if (this.gameRunning && !this.isWaitingForHand(this.players.get(playerId))) this.game?.acknowledgeCards(playerId, id);
   }
 
   handleShowHandChoice(playerId, show) {
@@ -726,11 +880,12 @@ class Room {
     if (!options.silent) this.broadcastPlayerList();
   }
 
-  broadcast(type, data = {}) {
+  broadcast(type, data = {}, { toSpectators = true } = {}) {
     const msg = JSON.stringify({ type, data });
     for (const player of this.players.values()) {
       if (player.ws && player.ws.readyState === 1) player.ws.send(msg);
     }
+    if (!toSpectators) return;
     for (const spectator of this.spectators.values()) {
       if (spectator.ws && spectator.ws.readyState === 1) spectator.ws.send(msg);
     }
@@ -741,6 +896,7 @@ class Room {
       id: p.id,
       name: p.name,
       stack: p.stack,
+      ...(p.joinsFromHand && { joinsFromHand: p.joinsFromHand }),
       ready: p.ready,
       isBot: !!p.isBot,
       connected: p.connected,
@@ -754,7 +910,7 @@ class Room {
       id: s.id,
       name: s.name,
     }));
-    return { players, spectators, maxPlayers: this.maxPlayers, hostId: this.hostId };
+    return { code: this.code, players, spectators, maxPlayers: this.maxPlayers, hostId: this.hostId };
   }
 
   broadcastPlayerList() {

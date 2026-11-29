@@ -48,7 +48,7 @@ function sendAutoAction(action) {
 }
 
 function maybeAutoCall(data = {}) {
-  if (!window.autoCallEnabled || isSpectator) return false;
+  if (!window.autoCallEnabled || isSpectator || window.MechanicalLab?.active) return false;
   if (data.playerId && data.playerId !== Net.playerId) return false;
 
   const toCall = Number(data.toCall || 0);

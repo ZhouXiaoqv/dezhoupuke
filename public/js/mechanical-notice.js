@@ -2,7 +2,9 @@ function createMechanicalNotice(lift, label) {
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   const stowed = "translateY(calc(100% + 2px))";
   const raised = "translateY(0px)";
-  let phase = "stowed", timer, motion, pending;
+  let phase = "stowed", timer, motion, pending, persistent = "";
+  let announcing = false, actionVisible = false, deferred;
+  const announcements = [];
 
   function move(keyframes, duration, onFinish) {
     const from = getComputedStyle(lift).transform;
@@ -47,11 +49,52 @@ function createMechanicalNotice(lift, label) {
       { transform: raised },
     ], duration, () => {
       phase = "raised";
-      timer = setTimeout(retract, 2500);
+      if (!persistent || announcing || actionVisible) timer = setTimeout(finishDwell, 2500);
     });
   }
 
+  function finishDwell() {
+    actionVisible = false;
+    if (announcements.length) {
+      announcing = true;
+      display(announcements.shift(), "info");
+      return;
+    }
+    announcing = false;
+    if (persistent) display(persistent, "info");
+    else if (deferred) {
+      const { message, tone } = deferred;
+      deferred = null;
+      display(message, tone);
+    } else retract();
+  }
+
+  function announce(message) {
+    if (announcing || actionVisible) {
+      announcements.push(message);
+      return;
+    }
+    announcing = true;
+    display(message, "info");
+  }
+
+  function showAction(message) {
+    if (announcing && pending) announcements.unshift(pending.message);
+    announcing = false;
+    actionVisible = true;
+    display(message, "info");
+  }
+
   function show(message, tone) {
+    if (persistent) return;
+    if (announcing || actionVisible) {
+      deferred = { message, tone };
+      return;
+    }
+    display(message, tone);
+  }
+
+  function display(message, tone) {
     clearTimeout(timer);
     pending = { message, tone };
     if (phase === "replacing") return;
@@ -63,15 +106,33 @@ function createMechanicalNotice(lift, label) {
     move([{ easing: "ease-out" }, { transform: "translateY(25px)" }], 85, () => raise(150));
   }
 
+  function setPersistent(message) {
+    if (persistent === message) return;
+    persistent = message;
+    if (message) deferred = null;
+    if (announcing || actionVisible) return;
+    clearTimeout(timer);
+    if (message) display(message, "info");
+    else {
+      pending = null;
+      retract();
+    }
+  }
+
   function reset() {
     clearTimeout(timer);
     motion?.cancel();
     motion = pending = null;
     phase = "stowed";
+    persistent = "";
+    announcing = false;
+    actionVisible = false;
+    deferred = null;
+    announcements.length = 0;
     lift.style.transform = "";
     label.textContent = "";
     delete lift.dataset.tone;
   }
 
-  return { show, reset };
+  return { show, announce, showAction, setPersistent, reset };
 }

@@ -9,7 +9,7 @@ const MechanicalActionDesk = (() => {
   const passLabel = $("deskPassLabel");
   const raise = $("deskRaise");
   const callAmount = $("deskCallAmount");
-  const detent = 5;
+  const detent = 10;
   let sizingData;
   let selected = 0;
   let touchPointer = null;

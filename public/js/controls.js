@@ -448,11 +448,7 @@ $("spectateLink").addEventListener("click", async (e) => {
 (function () {
   function navigateToCreateScreen(autoLoadRooms) {
     showScreen("createRoomScreen");
-    const list = $("publicRoomList");
-    if (list && typeof renderLayoutTestRoomEntry === "function") {
-      list.innerHTML = "";
-      renderLayoutTestRoomEntry();
-    }
+    $("publicRoomList").innerHTML = '<div class="room-list-empty">点击刷新查看公开房间</div>';
     if (autoLoadRooms && Net.connected) {
       Net.send("room:list");
       toast("加载公开房间...");
@@ -479,13 +475,14 @@ $("spectateLink").addEventListener("click", async (e) => {
     backBtn.addEventListener("click", () => showScreen("lobbyScreen"));
   }
 })();
+$("layoutTestRoomEntry").addEventListener("click", enterLayoutTestRoom);
 
 // ===== GAME EXIT BUTTON =====
 (function () {
   const exitBtn = document.getElementById("gameExitBtn");
   if (exitBtn) {
     exitBtn.addEventListener("click", () => {
-      if (leaveLayoutTestRoom()) return;
+      if (window.MechanicalLab?.leave() || leaveLayoutTestRoom()) return;
       if (confirm("确定退出当前游戏？")) {
         Net.send("room:leave");
       }
@@ -495,11 +492,6 @@ $("spectateLink").addEventListener("click", async (e) => {
 
 // Refresh room list button
 $("refreshRoomList").addEventListener("click", () => {
-  const list = $("publicRoomList");
-  if (list && typeof renderLayoutTestRoomEntry === "function") {
-    list.innerHTML = "";
-    renderLayoutTestRoomEntry();
-  }
   if (Net.connected) {
     Net.send("room:list");
     toast("刷新中...");

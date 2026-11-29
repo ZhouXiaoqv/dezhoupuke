@@ -507,6 +507,7 @@ function syncTableOutfit() {
 }
 
 function showScreen(id) {
+  if (id !== "table") ReceiptVisitor.close();
   document
     .querySelectorAll(".screen")
     .forEach((s) => s.classList.remove("active"));
@@ -549,6 +550,10 @@ function getCurrentPlayerName(fallback = "玩家") {
   );
 }
 
+function canUseTestRooms() {
+  return !!Net.playerId && isRegistered && userProfile?.role === "player" && userProfile.username === "jujku";
+}
+
 function updateLobbyVisibility() {
   const loggedIn = !!(isRegistered && userProfile);
   const userArea = $("userArea");
@@ -561,6 +566,12 @@ function updateLobbyVisibility() {
   if (authSection) authSection.style.display = loggedIn ? "none" : "";
   if (actionGrid) actionGrid.style.display = loggedIn ? "" : "none";
   if (joinBar) joinBar.style.display = loggedIn ? "flex" : "none";
+  const testRooms = $("testRoomEntries");
+  testRooms.hidden = !canUseTestRooms();
+  if (testRooms.hidden) {
+    window.MechanicalLab?.leave(false);
+    if (typeof leaveLayoutTestRoom === "function") leaveLayoutTestRoom();
+  }
 }
 
 // Auth tabs

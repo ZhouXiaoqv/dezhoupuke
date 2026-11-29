@@ -6,6 +6,10 @@ async function register(page, username) {
   await page.waitForFunction(() => Net.connected);
   await page.evaluate(name => Net.send('user:register', { username: name, password: 'test123' }), username);
   await page.waitForFunction(() => isRegistered);
+  await watchTurns(page);
+}
+
+async function watchTurns(page) {
   await page.evaluate(() => {
     document.getElementById('checkinClose').click();
     const play = turn => Net.send('game:action', { action: turn.toCall ? 'call' : 'check' });
@@ -85,7 +89,7 @@ async function verifyArmController(page) {
   assert.deepEqual(result.lifecycle, ['open', 'grab', 'carry', 'drop', 'land']);
   assert.ok(result.flew && result.empty);
   assert.deepEqual(result.states.sort(), ['holding', 'idle', 'moving', 'returning']);
-  assert.deepEqual(result.registered, ['deal', 'reveal', 'receipt', 'fold']);
+  assert.deepEqual(result.registered, ['deal', 'reveal', 'receipt', 'fold', 'avatar', 'laser', 'knock', 'showHole']);
 }
 
 async function verifyJointLimits(page) {
@@ -303,8 +307,21 @@ async function run() {
     await host.click('#createRoomBtn');
     await host.waitForSelector('#roomScreen.active');
     const code = await host.evaluate(() => roomCode);
-    await guest.evaluate(code => Net.send('room:join', { code }), code);
-    await guest.waitForSelector('#roomScreen.active');
+    const hostId = await host.evaluate(() => Net.playerId);
+    await guest.type('#codeInput', code);
+    await guest.click('#joinRoomBtn');
+    await guest.waitForSelector('#table-container.active.mechanical-table');
+    await guest.waitForFunction(id => document.querySelector('[data-mechanical-slot="0"]')?.dataset.playerId === id &&
+      document.getElementById('mechanicalNoticeText').textContent === '点击空位入桌', {}, hostId);
+    await guest.reload();
+    await guest.waitForFunction(id => isSpectator &&
+      document.querySelector('#table-container.active [data-mechanical-slot="0"]')?.dataset.playerId === id &&
+      document.getElementById('mechanicalNoticeText').textContent === '点击空位入桌', {}, hostId);
+    await watchTurns(guest);
+    await guest.click('.mechanical-join-seat:not([hidden])');
+    await guest.waitForFunction(() => !isSpectator &&
+      document.querySelector('[data-mechanical-slot="0"]')?.dataset.playerId === Net.playerId &&
+      document.querySelectorAll('.mechanical-join-seat:not([hidden])').length === 0);
     await host.evaluate(() => Net.send('room:addBot'));
     await host.waitForFunction(() => document.querySelectorAll('#roomPlayers .room-player-card').length === 3);
     assert.equal(await guest.evaluate(() => MechanicalTable.enabled()), true);
@@ -319,8 +336,10 @@ async function run() {
       const payloads = document.getElementById('mechanicalMovingCards');
       const feed = document.getElementById('mechanicalBayCards');
       const recycler = document.getElementById('mechanicalRecycledCards');
+      const spreadHands = new WeakSet();
       const fed = new WeakSet(), carried = new WeakSet();
       window.armDealTrace = [];
+      window.handSpreadTrace = [];
       window.armFoldTrace = [];
       window.consolePhaseTrace = [];
       const observer = new MutationObserver(records => {
@@ -345,12 +364,24 @@ async function run() {
             window.armFoldTrace.push(carried.has(target) ? 'recycle' : 'ungripped');
             window.dealTraceAtRecycle = window.armDealTrace.slice();
           }
+          if (attributeName === 'class' && target.classList.contains('mechanical-card-spreading')) {
+            const hand = target.parentElement;
+            if (spreadHands.has(hand)) continue;
+            spreadHands.add(hand);
+            const origins = [...hand.querySelectorAll('.mechanical-card-spreading')].map(card => {
+              const [{ effect }] = card.getAnimations();
+              const start = parseFloat(effect.getKeyframes()[0].translate);
+              return card.offsetLeft + card.offsetWidth / 2 + start;
+            });
+            window.handSpreadTrace.push(origins.length === 2 && Math.abs(origins[0] - origins[1]) < 1);
+          }
         }
       });
       observer.observe(base, { attributeFilter: ['data-hatch'] });
       observer.observe(feed, { childList: true });
       observer.observe(recycler, { subtree: true, attributeFilter: ['data-arm-flight'] });
       observer.observe(payloads, { subtree: true, childList: true, attributeFilter: ['data-arm-flight'] });
+      observer.observe(document.getElementById('table'), { subtree: true, attributeFilter: ['class'] });
       Net.on('game:state', state => {
         const phase = document.getElementById('mechanicalPhaseLabel');
         if (window.consolePhaseTrace.at(-1)?.phase !== state.phase) {
@@ -393,7 +424,8 @@ async function run() {
       await page.waitForFunction(() => !document.querySelector('.mechanical-pending'));
     }
     const dealt = count => Array.from({ length: count }, () => ['open', 'feed', 'grip', 'place']).flat();
-    assert.deepEqual(await host.evaluate(() => window.armDealTrace), dealt(6));
+    assert.deepEqual(await host.evaluate(() => window.armDealTrace), dealt(3));
+    assert.deepEqual(await host.evaluate(() => window.handSpreadTrace), [true, true, true]);
     const opening = await host.evaluate(() => window.openingReels);
     assert.equal(opening.length, 3);
     assert.ok(opening.every(counter => counter.digits === 5 && counter.windows));
@@ -492,7 +524,7 @@ async function run() {
     await sendAction(folder, 'fold');
     await host.waitForFunction(() => window.armFoldTrace.length === 4);
     assert.deepEqual(await host.evaluate(() => window.armFoldTrace), ['grip', 'recycle', 'grip', 'recycle']);
-    assert.deepEqual(await host.evaluate(() => window.dealTraceAtRecycle), dealt(6));
+    assert.deepEqual(await host.evaluate(() => window.dealTraceAtRecycle), dealt(3));
     await host.waitForFunction(id => gameState.players.find(player => player.id === id)?.folded, {}, folderId);
 
     await Promise.all([host, guest].map(page => page.evaluate(() => window.resumeMechanical())));
@@ -555,7 +587,7 @@ async function run() {
     assert.equal(receipt.exposedHands, 4);
     assert.ok(receipt.winner?.includes('+'));
     await host.waitForFunction(() => !document.querySelector('#community .mechanical-pending'));
-    assert.deepEqual(await host.evaluate(() => window.armDealTrace), dealt(11));
+    assert.deepEqual(await host.evaluate(() => window.armDealTrace), dealt(8));
     const endedHand = await host.evaluate(() => gameState.handNum);
     await host.waitForSelector('#mechanicalResult .mechanical-receipt-next:not(:disabled)');
     await host.click('#mechanicalResult .mechanical-receipt-next');

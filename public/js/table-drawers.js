@@ -6,6 +6,8 @@ const TableDrawers = (() => {
     { panel: $("actionLogPanel"), toggle: $("actionLogToggle"), close: $("actionLogClose"), prepare: () => scrollToLatest(false) },
     { panel: $("scoreboardPanel"), toggle: $("scoreboardToggle"), close: $("scoreboardClose"), prepare: () => renderScoreboard() },
     chipDrawer,
+    { panel: $("receiptArchivePanel"), toggle: $("receiptArchiveToggle"), close: $("receiptArchiveClose"),
+      prepare: () => ReceiptArchive.openTable() },
   ];
   const chipList = $("chipInventoryList");
   const chipNumber = new Intl.NumberFormat("zh-CN");
@@ -23,7 +25,7 @@ const TableDrawers = (() => {
   });
   let shown, requested, animation;
   let retracting = false;
-  const deployed = "translateX(0px)";
+  const deployed = "none";
   const stowed = "translateX(calc(100% + var(--drawer-gap) + 16px))";
 
   function scrollToLatest(animate = true) {

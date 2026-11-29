@@ -17,6 +17,13 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const DAILY_CHECKIN_REWARDS = [50, 50, 50, 50, 50, 100, 100];
 const FULL_WEEK_BONUS = 200;
 const DEFAULT_CARD_BACK = 'default-blue';
+const MECHANICAL_ACTIONS = Object.freeze({
+  avatar: { name: '丢飞', cost: 20 },
+  laser: { name: '烧焦', cost: 30 },
+  knock: { name: '敲桌', cost: 10 },
+});
+const MECHANICAL_ACTION_IDS = Object.keys(MECHANICAL_ACTIONS);
+const MECHANICAL_COOLDOWN_MS = 30_000;
 const SAVE_DELAY_MS = 1000;
 const CARD_BACK_SHOP = [
   { id: 'solid-white', price: 200 },
@@ -504,6 +511,10 @@ class UserStore {
     this._ensureCardBacks(user);
     this._ensurePets(user);
     this._ensureEmotions(user);
+    user.mechanicalInteractionInventory = Object.fromEntries(MECHANICAL_ACTION_IDS.map(id => {
+      const count = Number(user.mechanicalInteractionInventory?.[id]);
+      return [id, Number.isSafeInteger(count) && count > 0 ? count : 0];
+    }));
     this._ensureStats(user);
   }
 
@@ -695,6 +706,7 @@ class UserStore {
       user.emotionInventory[id] += 1;
       emotionRewards[id] = 1;
     }
+    for (const id of MECHANICAL_ACTION_IDS) user.mechanicalInteractionInventory[id] += 1;
     this._save();
 
     return {
@@ -706,6 +718,7 @@ class UserStore {
       coins: user.coins,
       emotionRewards,
       emotionInventory: { ...user.emotionInventory },
+      mechanicalInteractionReward: 1,
       weekStart,
       checkedDays: [...user.checkIn.days],
       fullWeek: bonus > 0,
@@ -904,8 +917,138 @@ class UserStore {
     };
   }
 
-  // toUsername is null for targets without an account (bots): the sender
-  // still pays, but no charm changes.
+  mechanicalInteractionState(username, now = Date.now()) {
+    const user = this.users.get(username);
+    if (!user || user.disabled || user.role === 'admin') return null;
+    return {
+      remainingMs: Math.max(0, (user.mechanicalCooldownUntil ?? 0) - now),
+      cooldownMs: MECHANICAL_COOLDOWN_MS,
+      actions: Object.entries(MECHANICAL_ACTIONS).map(([id, action]) => ({ id, ...action })),
+    };
+  }
+
+  saveKeepsake(username, record) {
+    const user = this.users.get(username);
+    if (!user || user.role === 'admin') return false;
+    const records = user.keepsakeReceipts ??= [];
+    if (records.some(item => item.id === record.id)) return false;
+    records.unshift(record);
+    this._save();
+    return true;
+  }
+
+  getKeepsake(username, id) {
+    return this.users.get(username)?.keepsakeReceipts?.find(record => record.id === id);
+  }
+
+  getKeepsakeShowcase(username) {
+    const user = this.users.get(username);
+    const records = user?.keepsakeReceipts ?? [];
+    const pinnedRecords = [];
+    const seen = new Set();
+    const pinnedTicketIds = Array.from({ length: 4 }, (_, index) => {
+      const id = user?.pinnedTicketIds?.[index];
+      if (typeof id !== 'string' || seen.has(id)) return null;
+      const record = records.find(entry => entry.id === id);
+      if (!record) return null;
+      seen.add(id);
+      pinnedRecords.push(record);
+      return id;
+    });
+    return { pinnedTicketIds, pinnedRecords };
+  }
+
+  setKeepsakePinned(username, id, pinned) {
+    const user = this.users.get(username);
+    const showcase = this.getKeepsakeShowcase(username);
+    if (!user || user.role === 'admin' || !this.getKeepsake(username, id)) {
+      return { ...showcase, error: '收藏柜中没有这张票据' };
+    }
+    const { pinnedTicketIds } = showcase;
+    const current = pinnedTicketIds.indexOf(id);
+    if (pinned === (current !== -1)) return showcase;
+    const index = pinned ? pinnedTicketIds.indexOf(null) : current;
+    if (index === -1) return { ...showcase, error: '置顶展位已满（4/4），请先取消置顶其他票据' };
+    pinnedTicketIds[index] = pinned ? id : null;
+    user.pinnedTicketIds = pinnedTicketIds;
+    this._save();
+    return this.getKeepsakeShowcase(username);
+  }
+
+  listKeepsakes(username, after) {
+    const records = this.users.get(username)?.keepsakeReceipts ?? [];
+    const start = after ? records.findIndex(record => record.id === after) + 1 : 0;
+    const page = records.slice(start, start + 24);
+    return { records: page, next: start + page.length < records.length ? page.at(-1).id : null,
+      total: records.length, ...this.getKeepsakeShowcase(username) };
+  }
+
+  visitKeepsakes(username, includeArchive, after) {
+    const records = this.users.get(username)?.keepsakeReceipts ?? [];
+    const archive = this.listKeepsakes(username, after);
+    const ranks = new Map([['皇家同花顺', 'ROYAL_FLUSH'], ['同花顺', 'STRAIGHT_FLUSH'],
+      ['四条', 'FOUR_OF_A_KIND'], ['大底池制霸', 'MASSIVE_POT']]);
+    const counts = Object.fromEntries([...ranks.values()].map(rank => [rank, 0]));
+    for (const record of records) {
+      const rank = record.triggerType || ranks.get(record.stamp);
+      if (Object.hasOwn(counts, rank)) counts[rank]++;
+    }
+    // Archived hole cards include private cards revealed only to the owner.
+    // Only unfolded showdown cards and public settlement fields are shared.
+    const project = ({ id, ownerId, triggerType, stamp, net, recordedAt, snapshot, settlement }) => {
+      const { handNum, phase, pot, community, dealerIdx, sbIdx, bbIdx } = snapshot;
+      return {
+        id, ownerId, triggerType, stamp, net, recordedAt, roomCode: '公开档案',
+        snapshot: {
+          handNum, phase, pot, community, dealerIdx, sbIdx, bbIdx,
+          players: snapshot.players.map(({ id, name, folded, handRank, totalBet, delta, hand }) => ({
+            id, name, folded, handRank, totalBet, delta, hand: phase === 'showdown' && !folded ? hand : [],
+          })),
+        },
+        settlement: {
+          winners: settlement.winners.map(({ id, name, hand, amount }) => ({ id, name, amount, hand })),
+          refunds: settlement.refunds.map(({ id, amount }) => ({ id, amount })),
+        },
+      };
+    };
+    const pinned = archive.pinnedTicketIds.some(Boolean);
+    const showcase = pinned
+      ? archive.pinnedTicketIds.map(id => archive.pinnedRecords.find(record => record.id === id) ?? null)
+      : Array.from({ length: 4 }, (_, index) => records[index] ?? null);
+    return { total: archive.total, counts, pinned, showcase: showcase.map(record => record && project(record)),
+      records: includeArchive ? archive.records.map(project) : [], next: includeArchive ? archive.next : null };
+  }
+
+  removeKeepsake(username, id) {
+    const user = this.users.get(username);
+    const records = user?.keepsakeReceipts;
+    const index = records?.findIndex(record => record.id === id);
+    if (!(index >= 0)) return false;
+    records.splice(index, 1);
+    user.pinnedTicketIds = this.getKeepsakeShowcase(username).pinnedTicketIds;
+    this._save();
+    return true;
+  }
+
+  chargeMechanicalInteraction(username, actionId) {
+    if (typeof actionId !== 'string' || !Object.hasOwn(MECHANICAL_ACTIONS, actionId)) return { error: '未知的机械互动' };
+    const user = this.users.get(username);
+    if (!user || user.disabled || user.role === 'admin') return { error: '账号无法发起互动' };
+    const now = Date.now();
+    if ((user.mechanicalCooldownUntil ?? 0) > now) return { error: '机械互动还在冷却' };
+    const cost = MECHANICAL_ACTIONS[actionId].cost;
+    this._ensureAccountState(user);
+    if (user.mechanicalInteractionInventory[actionId] > 0) {
+      user.mechanicalInteractionInventory[actionId] -= 1;
+    } else {
+      if (user.coins < cost) return { error: '账号金币不足' };
+      user.coins -= cost;
+    }
+    user.mechanicalCooldownUntil = now + MECHANICAL_COOLDOWN_MS;
+    this._save();
+    return { profile: this._sanitize(user) };
+  }
+
   sendEmotion(fromUsername, toUsername, emotionId) {
     const sender = this.users.get(fromUsername);
     const target = toUsername === null ? null : this.users.get(toUsername);
@@ -1147,6 +1290,7 @@ class UserStore {
       coins: typeof user.coins === 'number' ? user.coins : 0,
       charm: typeof user.charm === 'number' ? user.charm : 0,
       emotionInventory: { ...user.emotionInventory },
+      mechanicalInteractionInventory: { ...user.mechanicalInteractionInventory },
       ownedCardBacks: [...user.ownedCardBacks],
       equippedCardBack: user.equippedCardBack || DEFAULT_CARD_BACK,
       ownedPets: [...user.ownedPets],

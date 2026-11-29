@@ -16,6 +16,11 @@
     <link rel="stylesheet" href="css/extras.css" />
     <link rel="stylesheet" href="css/mechanical-table.css" />
     <link rel="stylesheet" href="css/mechanical-controls.css" />
+    <link rel="stylesheet" href="css/mechanical-interactions.css" />
+    <link rel="stylesheet" href="css/receipt-archive.css" />
+    <link rel="stylesheet" href="css/receipt-themes.css" />
+    <link rel="stylesheet" href="css/receipt-visitor.css" />
+    <link rel="stylesheet" href="css/mechanical-lab.css" />
     <link rel="stylesheet" href="css/mechanical-drawers.css" />
     <link rel="stylesheet" href="css/mobile-table.css" />
   </head>
@@ -38,7 +43,9 @@
         >
           😊 换装
         </button>
-        <button class="scene-btn" id="sceneBtn">🎰 场景</button>
+        <button type="button" class="lobby-archive-key" id="lobbyReceiptArchive" aria-haspopup="dialog">
+          <span aria-hidden="true">🗄️</span> 收藏柜
+        </button>
         <button class="lobby-top-btn" id="leaderboardBtn">🏆 排行榜</button>
         <button class="lobby-top-btn" id="howToPlayBtn">📖 新手教程</button>
       </div>
@@ -326,21 +333,29 @@
               🔄 刷新
             </button>
           </div>
-          <div
-            class="room-list"
-            id="publicRoomList"
-            style="max-height: 240px; overflow-y: auto"
-          >
-            <div
-              style="
-                color: #3a3a3a;
-                font-size: 12px;
-                text-align: center;
-                padding: 16px;
-              "
-            >
-              点击刷新查看公开房间
+          <div class="room-list" style="max-height: 240px; overflow-y: auto">
+            <div id="testRoomEntries" hidden>
+              <button type="button" class="room-card layout-test-room" id="layoutTestRoomEntry">
+                <span class="room-card-left">
+                  <span class="room-card-code">LAYOUT</span>
+                  <span class="room-card-host">布局测试房间</span>
+                </span>
+                <span class="room-card-right">
+                  <span class="room-card-players">8/8</span>
+                  <span class="room-card-status bot">电脑玩家</span>
+                </span>
+              </button>
+              <button type="button" class="room-card" id="mechanicalLabEntry">
+                <span class="room-card-left">
+                  <span class="room-card-code">MECH-LAB</span>
+                  <span class="room-card-host">机械试验测试房</span>
+                </span>
+                <span class="room-card-right">
+                  <span class="room-card-status bot">独立试验台</span>
+                </span>
+              </button>
             </div>
+            <div id="publicRoomList"><div class="room-list-empty">点击刷新查看公开房间</div></div>
           </div>
         </div>
 
@@ -378,6 +393,35 @@
         <button type="button" id="previewAllIn">全下 ALL IN</button>
       </div>
       <button type="button" class="game-exit-btn" id="gameExitBtn" title="退出游戏" aria-label="退出游戏">✕</button>
+      <details id="mechanicalLabPanel" class="mechanical-lab" hidden>
+        <summary>工程师调试台</summary>
+        <div class="mechanical-lab-controls">
+          <div class="mechanical-lab-target">
+            <label for="mechanicalLabTarget">目标席位</label>
+            <select id="mechanicalLabTarget"></select>
+            <span class="mechanical-lab-meter">∞ 币 · 0s</span>
+          </div>
+          <fieldset><legend>试验席位</legend>
+            <div class="mechanical-lab-grid mechanical-lab-flow">
+              <button type="button" data-lab-flow="addBot">添加人机</button>
+              <button type="button" data-lab-flow="layout">切换满座</button>
+            </div>
+          </fieldset>
+          <fieldset><legend>机械臂互动</legend><div class="mechanical-lab-grid" id="mechanicalLabActions"></div></fieldset>
+          <fieldset><legend>牌力灯柱</legend><div class="mechanical-lab-grid" id="mechanicalLabRanks"></div></fieldset>
+          <fieldset><legend>纪念票主题</legend><div class="mechanical-lab-grid mechanical-lab-flow" id="mechanicalLabReceiptThemes"></div></fieldset>
+          <fieldset><legend>流程试验</legend>
+            <div class="mechanical-lab-grid mechanical-lab-flow">
+              <button type="button" data-lab-flow="allin">超大底池全下</button>
+              <button type="button" data-lab-flow="receipt">吐本手纪念票</button>
+              <button type="button" data-lab-flow="fold">人机全弃牌</button>
+              <button type="button" data-lab-flow="warning">5 秒读秒警告</button>
+              <label class="mechanical-lab-switch"><input type="checkbox" id="mechanicalLabFacingBet" checked>需跟注</label>
+            </div>
+          </fieldset>
+          <output id="mechanicalLabStatus" aria-live="polite"></output>
+        </div>
+      </details>
       <div class="turn-timer" id="turnTimer">
         <svg class="turn-timer-ring" viewBox="0 0 48 48">
           <circle class="bg" cx="24" cy="24" r="20" />
@@ -604,6 +648,7 @@
         <svg class="mechanical-only mechanical-arm-shadow" id="mechanicalArmShadow" aria-hidden="true"></svg>
         <svg class="mechanical-only mechanical-arm" id="mechanicalArm" aria-hidden="true"></svg>
         <div class="mechanical-only mechanical-moving-cards" id="mechanicalMovingCards" aria-hidden="true"></div>
+        <div class="mechanical-only mechanical-interaction-effects" id="mechanicalInteractionEffects" aria-hidden="true"></div>
       </div>
       <canvas class="mechanical-only mechanical-payout" id="mechanicalPayout" aria-hidden="true"></canvas>
       <div class="turn-label" id="turnLabel">⏰ 轮到你了!</div>
@@ -710,6 +755,35 @@
       </div>
       <section class="mechanical-result" id="mechanicalResult" aria-label="牌局结算单" hidden></section>
       </div>
+      <div class="mechanical-only mechanical-interaction-menu" id="mechanicalInteractionMenu" role="group" aria-labelledby="mechanicalInteractionTarget" hidden inert>
+        <svg class="mechanical-interaction-rails" aria-hidden="true">
+          <g><line pathLength="1"/><line pathLength="1"/><circle r="2.7"/></g>
+          <g><line pathLength="1"/><line pathLength="1"/><circle r="2.7"/></g>
+        </svg>
+        <div class="mechanical-interaction-guide">
+          <div class="mechanical-interaction-wing">
+            <header>
+              <strong id="mechanicalInteractionTarget"></strong>
+              <span class="mechanical-interaction-balance" role="group" aria-label="金币余额">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5"/><path d="M8 5v6M5 8h6"/></svg>
+                <b></b>
+              </span>
+            </header>
+            <div class="mechanical-interaction-options"></div>
+            <div class="mechanical-interaction-cooldown">
+              <progress aria-label="互动冷却进度"></progress><span role="status"></span>
+            </div>
+            <button type="button" id="receiptVisitorHandle" class="receipt-visitor-handle" aria-expanded="false" aria-controls="receiptVisitorPreview">
+              <span>档案馆</span><span class="receipt-visitor-lamps"></span><span class="receipt-visitor-count">…</span>
+            </button>
+          </div>
+        </div>
+        <div id="receiptVisitorPreview" class="receipt-visitor-drop" inert>
+          <div id="receiptVisitorStats" class="receipt-visitor-stats" aria-live="polite"></div>
+          <div id="receiptVisitorSlots" class="receipt-visitor-slots"></div>
+          <button type="button" id="receiptVisitorFull" class="receipt-visitor-full">查看完整收藏柜</button>
+        </div>
+      </div>
       <div class="auto-call-control" id="autoCallControl" role="group" aria-label="自动巡航控制盒">
         <span class="desk-fasteners auto-cruise-fasteners" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
         <button type="button" class="auto-call-toggle" id="autoCallToggle" role="switch" aria-checked="false" aria-controls="autoCallSettings">
@@ -794,6 +868,11 @@
             <path d="M4 5.5v8c0 1.4 2.7 2.5 6 2.5s6-1.1 6-2.5v-8M4 9.5c0 1.4 2.7 2.5 6 2.5s6-1.1 6-2.5" />
           </svg>
         </button>
+        <button type="button" class="table-tool" id="receiptArchiveToggle" title="纪念小票收藏柜" aria-label="纪念小票收藏柜" aria-controls="receiptArchivePanel" aria-expanded="false">
+          <svg class="desk-corner-icon" viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round">
+            <path d="M3 4h14v3H3zM4 7h12v10H4zM8 10h4m-4 3h4"/>
+          </svg>
+        </button>
         <button type="button" class="table-tool" id="tableFullscreen" title="全屏" aria-label="全屏" aria-pressed="false" hidden>
           <svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
             <path class="mobile-fullscreen-open" d="M8 4H4v4m8-4h4v4M4 12v4h4m8-4v4h-4" />
@@ -835,6 +914,21 @@
           </div>
           <ul class="chip-inventory-list" id="chipInventoryList"></ul>
         </section>
+        <section class="receipt-archive-panel table-drawer" id="receiptArchivePanel" aria-labelledby="receiptArchiveTitle" inert>
+          <span class="desk-fasteners table-corner-fasteners" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+          <span class="table-drawer-rails" aria-hidden="true"><i></i><i></i></span>
+          <div class="action-log-header">
+            <div class="action-log-title" id="receiptArchiveTitle"><span>纪念小票收藏柜</span></div>
+            <span class="receipt-archive-count" id="receiptArchiveCount">已收录 00 份</span>
+            <button type="button" class="action-log-close receipt-archive-resume" id="receiptArchiveResume" aria-label="查看本手结算" title="查看本手结算" disabled>
+              <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.1" aria-hidden="true">
+                <path d="M4 2h8v12l-2-1-2 1-2-1-2 1zM5.5 5h5m-5 2.5h5m-5 2.5h3"/>
+              </svg>
+            </button>
+            <button type="button" class="action-log-close" id="receiptArchiveClose" aria-label="关闭收藏柜">×</button>
+          </div>
+          <div class="receipt-archive-list" id="tableReceiptArchiveList"></div>
+        </section>
       </div>
     </div>
     <!-- Player interaction panel (positioned dynamically) -->
@@ -873,6 +967,19 @@
       </article>
     </template>
 
+    <dialog class="receipt-archive-lobby" id="lobbyReceiptArchivePanel" aria-labelledby="lobbyReceiptArchiveTitle">
+      <span class="table-drawer-rails" aria-hidden="true"><i></i><i></i></span>
+      <header class="receipt-archive-header">
+        <h2 id="lobbyReceiptArchiveTitle">纪念小票收藏柜</h2>
+        <span class="receipt-archive-count" id="lobbyReceiptArchiveCount">已收录 00 份</span>
+        <button class="action-log-close" type="button" id="lobbyReceiptArchiveClose" aria-label="关闭收藏柜">×</button>
+      </header>
+      <div class="receipt-archive-list" id="lobbyReceiptArchiveList"></div>
+    </dialog>
+    <dialog class="receipt-archive-detail" id="receiptArchiveDetail" aria-label="典藏纪念票据"></dialog>
+    <dialog class="receipt-archive-detail receipt-visitor-dialog" id="receiptVisitorDialog" aria-label="访客检视">
+      <div id="receiptVisitorTicket"></div>
+    </dialog>
     <div class="score-alert-overlay" id="scoreAlertOverlay">
       <div class="score-alert-card">
         <div class="score-alert-title">计分板异常</div>
@@ -943,32 +1050,6 @@
         <div class="holiday-open-stage" id="holidayOpenStage"></div>
         <div class="holiday-result-title" id="holidayResultTitle">领取成功</div>
         <div class="holiday-reward-row" id="holidayRewardRow"></div>
-      </div>
-    </div>
-
-    <!-- ===== SCENE SELECTOR MODAL ===== -->
-    <div class="scene-modal" id="sceneModal">
-      <div class="scene-card">
-        <button class="scene-close" id="sceneClose">&times;</button>
-        <div class="scene-card-title">赌桌场景</div>
-        <div class="scene-grid" id="sceneGrid"></div>
-        <div class="custom-scene-panel">
-          <div class="custom-scene-preview" id="customScenePreview"></div>
-          <div class="custom-scene-actions">
-            <input
-              type="file"
-              id="customSceneInput"
-              accept="image/*"
-              hidden
-            />
-            <button class="custom-scene-btn primary" id="customSceneUpload">
-              上传图片
-            </button>
-            <button class="custom-scene-btn" id="customSceneClear">
-              清除
-            </button>
-          </div>
-        </div>
       </div>
     </div>
 
@@ -1176,13 +1257,19 @@
     <script src="js/mechanical-reels.js"></script>
     <script src="js/mechanical-payout.js"></script>
     <script src="js/mechanical-notice.js"></script>
+    <script src="js/mechanical-interactions.js"></script>
+    <script src="js/mechanical-hole-shows.js"></script>
     <script src="js/mechanical-table.js"></script>
+    <script src="js/receipt-themes.js"></script>
+    <script src="js/receipt-archive.js"></script>
+    <script src="js/receipt-visitor.js"></script>
     <script src="js/table-drawers.js"></script>
     <script src="js/game.js"></script>
     <script src="js/actions.js"></script>
     <script src="js/handlers.js"></script>
     <script src="js/controls.js"></script>
     <script src="js/auto-call.js"></script>
+    <script src="js/mechanical-lab.js"></script>
     <script src="js/app.js"></script>
     <script type="importmap">
       {

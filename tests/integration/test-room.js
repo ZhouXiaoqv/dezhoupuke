@@ -33,11 +33,11 @@ function createClient(name) {
   });
 }
 
-function waitForMessage(client, type, timeout = 3000) {
+function waitForMessage(client, type, timeout = 3000, matches = () => true) {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error(`Timeout waiting for ${type}`)), timeout);
     const check = () => {
-      const idx = client.messages.findIndex(m => m.type === type);
+      const idx = client.messages.findIndex(m => m.type === type && matches(m.data));
       if (idx >= 0) {
         clearTimeout(timer);
         resolve(client.messages.splice(idx, 1)[0]);
@@ -174,11 +174,21 @@ async function run() {
   const guest = await createClient('MechGuest');
   guest.send('room:join', { code: mechanical.code });
   const mechanicalJoin = await waitForMessage(guest, 'room:joined');
-  assert(mechanicalJoin.data.tableStyle === 'mechanical', 'Guest receives the same style');
+  assert(mechanicalJoin.data.tableStyle === 'mechanical' && mechanicalJoin.data.isSpectator, 'Mechanical entry starts in spectator mode');
+  const waitingView = (await waitForMessage(guest, 'game:state')).data;
+  assert(waitingView.phase === 'idle' && !waitingView.myChips, 'Spectator can view the idle cabinet without receiving chips');
+  checker.send('room:list');
+  const previewed = (await waitForMessage(checker, 'room:list')).data.rooms.find(r => r.code === mechanical.code);
+  assert(previewed.playerCount === 1 && previewed.spectatorCount === 1, 'Spectating does not consume a seat');
   guest.send('room:interact', { targetId: checker.playerId, emotionId: 'laugh' });
   const blocked = await waitForMessage(guest, 'room:error');
   assert(blocked.data.message.includes('表情'), 'Server disables emotions in mechanical rooms');
 
+  guest.send('room:sit');
+  const seated = (await waitForMessage(guest, 'room:joined')).data;
+  assert(!seated.isSpectator, 'Clicking an empty seat promotes the spectator to a player');
+  const seatedView = (await waitForMessage(guest, 'game:state')).data;
+  assert(seatedView.myChips?.length === 6, 'A seated player receives their private chip reserve');
   checker.send('room:start');
   const views = await Promise.all([waitForMessage(checker, 'game:state'), waitForMessage(guest, 'game:state')]);
   assert(views.every(view => view.data.tableStyle === 'mechanical'), 'Style survives into the live game snapshots');
@@ -187,6 +197,44 @@ async function run() {
     assert(players.find(p => p.id === client.playerId).hand.every(Boolean), 'Player receives their own cards');
     assert(players.find(p => p.id !== client.playerId).hand.every(card => card === null), 'Opponent cards stay private before showdown');
   }
+  const lateGuest = await createClient('LateView');
+  lateGuest.send('room:join', { code: mechanical.code });
+  const liveView = (await waitForMessage(lateGuest, 'game:state')).data;
+  assert(liveView.isSpectatorView && !liveView.myChips &&
+    liveView.players.every(p => p.hand.length === 2 && p.hand.every(card => card === null)),
+    'A spectator joining a live hand receives neither dealt faces nor private chip counts');
+  const joinNotice = await waitForMessage(checker, 'room:spectatorJoined', 3000, d => d.playerId === lateGuest.playerId);
+  assert(joinNotice.data.name && joinNotice.data.code === mechanical.code, 'Seated players receive the named spectator notice');
+
+  const observer = await createClient('LateWatch');
+  observer.send('room:join', { code: mechanical.code });
+  await waitForMessage(observer, 'game:state');
+  lateGuest.send('room:sit');
+  await waitForMessage(lateGuest, 'room:joined');
+  const lateSeatView = (await waitForMessage(lateGuest, 'game:state')).data;
+  assert(lateSeatView.myChips?.length === 6 && !lateSeatView.players.some(p => p.id === lateGuest.playerId),
+    'Seating mid-hand reserves a seat without changing the live hand');
+  const seatNotice = await waitForMessage(checker, 'room:playerJoined', 3000, d => d.playerId === lateGuest.playerId);
+  assert(seatNotice.data.name === joinNotice.data.name, 'Seated players receive the named seating notice');
+  const waitingRoster = (await waitForMessage(checker, 'room:players', 3000,
+    d => d.players.some(p => p.id === lateGuest.playerId))).data;
+  assert(waitingRoster.players.find(p => p.id === lateGuest.playerId).joinsFromHand === liveView.handNum + 1 &&
+    waitingRoster.spectators.some(p => p.id === observer.playerId), 'The shared roster distinguishes a reserved seat from a spectator');
+
+  for (const client of [checker, guest]) client.send('game:cardsReady', { id: liveView.cardGate.id });
+  const actor = [checker, guest].find(client => client.playerId === liveView.players[liveView.currentIdx].id);
+  await waitForMessage(actor, 'game:yourTurn');
+  actor.send('game:action', { action: 'fold' });
+  const { receiptId } = (await waitForMessage(checker, 'game:handEnd')).data;
+  checker.send('game:receiptReady', { receiptId });
+  checker.send('game:nextHand', { receiptId });
+  const nextSeatView = (await waitForMessage(lateGuest, 'game:state', 3000, d => d.handNum > liveView.handNum)).data;
+  const nextObserverView = (await waitForMessage(observer, 'game:state', 3000, d => d.handNum > liveView.handNum)).data;
+  assert(nextSeatView.players.find(p => p.id === lateGuest.playerId)?.hand.every(Boolean), 'The reserved player receives cards on the next hand');
+  assert(nextObserverView.isSpectatorView && !nextObserverView.players.some(p => p.id === observer.playerId),
+    'The spectator remains unseated after the next hand starts');
+  observer.ws.close();
+  lateGuest.ws.close();
   guest.ws.close();
   checker.ws.close();
   await sleep(500);

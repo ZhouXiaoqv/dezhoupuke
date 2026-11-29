@@ -1,35 +1,56 @@
 // ===== NETWORK EVENT HANDLERS =====
 let listedRoomStyles = new Map();
+let roomRoster = null;
+let mechanicalSnapshot = null;
+let mechanicalSnapshotAt = 0;
+
+function trackRoom(code) {
+  if (roomCode === code) return;
+  roomCode = code;
+  roomRoster = mechanicalSnapshot = null;
+}
+
+function renderMechanicalRoom() {
+  if (!mechanicalSnapshot || !$("table-container").matches(".active.mechanical-table")) return;
+  const turn = mechanicalSnapshot.turn;
+  const remainingMs = turn && Math.max(0, turn.remainingMs - (performance.now() - mechanicalSnapshotAt));
+  renderGame(turn ? { ...mechanicalSnapshot, turn: { ...turn, remainingMs } } : mechanicalSnapshot);
+}
+
+function showJoinedRoom(d, resuming = false) {
+  trackRoom(d.code);
+  const mechanical = MechanicalTable.setStyle(d.tableStyle);
+  isHost = d.hostId === Net.playerId;
+  isSpectator = !!d.isSpectator;
+  const showTable = isSpectator || (mechanical && !isHost) ||
+    ((mechanical || resuming) && (d.gameRunning || d.receiptPending));
+  showScreen(showTable ? "table" : "roomScreen");
+  $("spectatorBadge").classList.toggle("visible", isSpectator && !mechanical);
+  $("scoreboardToggle").classList.toggle("visible", showTable && (mechanical || !!d.gameRunning));
+  renderMechanicalRoom();
+}
 
 Net.on("room:created", (d) => {
   MechanicalTable.setStyle(d.tableStyle);
-  roomCode = d.code;
+  trackRoom(d.code);
   $("roomCodeDisplay").textContent = d.code;
   showScreen("roomScreen");
   toast("?????");
 });
 
 Net.on("room:joined", (d) => {
-  MechanicalTable.setStyle(d.tableStyle);
-  MobileTable.confirmRoomEntry(d);
-  roomCode = d.code;
   $("roomCodeDisplay").textContent = d.code;
-  isSpectator = !!d.isSpectator;
   myReady = false;
   $("readyBtn").textContent = "准备";
   $("readyBtn").className = "btn btn-green";
-  if (isSpectator) {
-    showScreen("table");
-    $("spectatorBadge").classList.add("visible");
-  } else {
-    showScreen("roomScreen");
-  }
+  MobileTable.confirmRoomEntry(d);
+  showJoinedRoom(d);
   toast(isSpectator ? "已进入观战模式" : "已加入房间");
 });
 
 Net.on("room:state", (d) => {
   MechanicalTable.setStyle(d.tableStyle);
-  roomCode = d.code;
+  trackRoom(d.code);
   $("roomCodeDisplay").textContent = d.code;
   isHost = d.hostId === Net.playerId;
   if (typeof syncNextHandSkipButton === "function") syncNextHandSkipButton();
@@ -41,6 +62,7 @@ Net.on("room:state", (d) => {
 });
 
 Net.on("room:players", (d) => {
+  if (d.code === roomCode) roomRoster = d;
   const container = $("roomPlayers");
   container.innerHTML = "";
   $("roomSeatCount").textContent = ` · ${d.players.length}/${d.maxPlayers} 席`;
@@ -84,6 +106,7 @@ ${badge}
   $("addBotBtn").style.display = isHost ? "" : "none";
   $("addBotBtn").disabled = d.players.length >= d.maxPlayers;
   $("startGameBtn").style.display = isHost ? "" : "none";
+  renderMechanicalRoom();
 });
 Net.on("room:scoreboard", (d) => {
   renderScoreboard(d.scores || []);
@@ -102,11 +125,24 @@ Net.on("room:scoreboardImbalance", (d) => {
   overlay.classList.add("active");
 });
 
-Net.on("room:playerJoined", () => toast("新玩家加入"));
+function announceMechanicalArrival(d, action) {
+  if (d.code !== roomCode || d.tableStyle !== "mechanical" || isSpectator || d.playerId === Net.playerId) return;
+  if ($("table-container").matches(".active.mechanical-table")) MechanicalTable.announce(`${d.name}${action}`);
+  else toast(`${d.name}${action}`);
+}
+
+Net.on("room:spectatorJoined", d => announceMechanicalArrival(d, "进入观战"));
+Net.on("room:playerJoined", d => {
+  if (d.tableStyle === "mechanical") announceMechanicalArrival(d, "入桌");
+  else toast("新玩家加入");
+});
 Net.on("room:playerLeft", (d) => toast(`${d.name} 离开了`));
 Net.on("room:playerDisconnected", (d) => toast(`${d.name} 断开连接`, "warning"));
 Net.on("room:hostChanged", (d) => {
   isHost = d.hostId === Net.playerId;
+  if (isHost && !isSpectator && MechanicalTable.enabled() && mechanicalSnapshot?.handNum === 0) {
+    showScreen("roomScreen");
+  }
   if (typeof syncNextHandSkipButton === "function") syncNextHandSkipButton();
   $("startGameBtn").style.display = isHost ? "" : "none";
   if (isHost) toast("你成为了房主");
@@ -118,31 +154,8 @@ Net.on("room:gameStarted", () => {
   hideActions();
   if (typeof hideNextHandBar === "function") hideNextHandBar();
   $("scoreboardToggle").classList.add("visible");
-  if (isSpectator) $("spectatorBadge").classList.add("visible");
+  if (isSpectator && !MechanicalTable.enabled()) $("spectatorBadge").classList.add("visible");
 });
-
-function createLayoutTestRoomCard() {
-  const card = document.createElement("div");
-  card.className = "room-card layout-test-room";
-  card.innerHTML = `
-<div class="room-card-left">
-  <div class="room-card-code">LAYOUT</div>
-  <div class="room-card-host">\u5e03\u5c40\u6d4b\u8bd5\u623f\u95f4</div>
-</div>
-<div class="room-card-right">
-  <div class="room-card-players">8/8</div>
-  <div class="room-card-status bot">\u7535\u8111\u73a9\u5bb6</div>
-</div>
-    `;
-  card.addEventListener("click", () => enterLayoutTestRoom());
-  return card;
-}
-
-function renderLayoutTestRoomEntry() {
-  const list = $("publicRoomList");
-  if (!list) return;
-  list.prepend(createLayoutTestRoomCard());
-}
 
 Net.on("room:list", (d) => {
   listedRoomStyles = new Map(d.rooms.map(room => [room.code, room.tableStyle]));
@@ -152,12 +165,10 @@ Net.on("room:list", (d) => {
   if (d.rooms.length === 0) {
     list.innerHTML =
       '<div class="room-list-empty">暂无公开房间，创建一个吧</div>';
-    renderLayoutTestRoomEntry();
     return;
   }
 
   list.innerHTML = "";
-  renderLayoutTestRoomEntry();
   for (const r of d.rooms) {
     const card = document.createElement("div");
     card.className = "room-card";
@@ -232,6 +243,7 @@ Net.on("room:error", (d) => {
   toast(d.message, "warning");
 });
 Net.on("room:left", () => {
+  trackRoom("");
   if (typeof clearMyHandView === "function") clearMyHandView();
   $("actionLogToggle").classList.remove("visible");
   $("scoreboardToggle").classList.remove("visible");
@@ -245,6 +257,7 @@ Net.on("room:left", () => {
   toast("已离开房间");
 });
 Net.on("room:destroyed", () => {
+  trackRoom("");
   if (typeof clearMyHandView === "function") clearMyHandView();
   $("actionLogToggle").classList.remove("visible");
   $("scoreboardToggle").classList.remove("visible");
@@ -255,7 +268,15 @@ Net.on("room:destroyed", () => {
   toast("房间已解散");
 });
 
-Net.on("game:state", (state) => renderGame(state));
+Net.on("game:state", (state) => {
+  if (state.tableStyle !== "mechanical") {
+    renderGame(state);
+    return;
+  }
+  mechanicalSnapshot = state;
+  mechanicalSnapshotAt = performance.now();
+  renderMechanicalRoom();
+});
 Net.on("game:actionLog", (entry) => handleActionLog(entry));
 
 Net.on("game:yourTurn", (d) => {
@@ -273,6 +294,7 @@ Net.on("game:yourTurn", (d) => {
 });
 
 Net.on("game:handStart", (d) => {
+  mechanicalSnapshot = null;
   lastTurnActionData = null;
   if (typeof clearMyHandView === "function") clearMyHandView();
   hideActions();
@@ -360,6 +382,12 @@ Net.on("game:handShown", (d) => {
   toast(`${d.name || "玩家"} 展示了手牌`);
 });
 
+Net.on("game:holeShown", (d) => {
+  if (MechanicalTable.enabled() && gameState?.handNum === d.handNum) {
+    toast(`${d.name}主动亮出一张底牌`);
+  }
+});
+
 Net.on("game:waitingForNext", (d) => {
   if (typeof clearMyHandView === "function") clearMyHandView();
   hideShowHandBar();
@@ -369,6 +397,8 @@ Net.on("game:waitingForNext", (d) => {
     MechanicalTable.syncNextHand(d);
   } else showNextHandBar(d.nextHandDelay || 15);
 });
+
+Net.on("game:receiptProgress", update => MechanicalTable.syncNextHand(update));
 
 Net.on("game:receipt", ({ snapshot, settlement, hostId, myChips, ...timing }) => {
   isHost = hostId === Net.playerId;
@@ -388,6 +418,7 @@ if ($("scoreAlertClose")) {
 Net.on("error", (d) => toast(d.message, "warning"));
 Net.on("disconnect", () => {
   $("connDot").className = "connection-dot offline";
+  if (window.MechanicalLab?.active) return;
   if (MechanicalTable.enabled()) {
     MechanicalTable.syncTurn(null);
     MechanicalTable.refreshNextHand();
@@ -683,6 +714,9 @@ function showDailyCheckIn(checkIn, options = {}) {
       checkIn.coins;
   if (!options.claimed && checkIn.emotionRewards) {
     sub.textContent += "\uff0c\u8868\u60c5\u5e93\u5b58\u5404 +1";
+  }
+  if (!options.claimed && checkIn.mechanicalInteractionReward) {
+    sub.textContent += `，机械互动各 +${checkIn.mechanicalInteractionReward}`;
   }
   closeBtn.textContent = options.claimed
     ? "\u5df2\u7b7e\u5230"

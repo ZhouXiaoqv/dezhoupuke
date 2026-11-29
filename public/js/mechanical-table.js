@@ -28,6 +28,9 @@ const MechanicalTable = (() => {
     [-.52, 1], [.59, -19], [.56, 18], [-.57, -20], [-.64, 18],
     [.73, 4], [-.77, -4], [.75, -14], [-.85, 13], [.91, 14], [-.97, -7], [.98, -6],
   ];
+  const LOOSE_POSITIONS = [
+    [-.72, 13], [.69, 17], [-1, 2], [.99, 7], [-.36, 18], [.34, 15],
+  ];
   const currency = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 12 });
   const signedCurrency = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 12, signDisplay: "exceptZero" });
   const canvas = $("mechanicalChips");
@@ -97,8 +100,10 @@ const MechanicalTable = (() => {
   let chipsDirty = true;
   let viewerBackImage;
   const deliveries = new Map();
+  const spreadingHands = new Set();
   const { jawReach } = MechanicalArmMotion;
   let bayPort, recyclerPort, printerPort;
+  let inviting = false;
   const recycleMouth = () => recyclerPort;
   const base = $("mechanicalBase");
   const notice = createMechanicalNotice($("mechanicalNoticeLift"), $("mechanicalNoticeText"));
@@ -113,10 +118,24 @@ const MechanicalTable = (() => {
     layer: moving,
     feedLayer,
     recycleLayer,
-    presets: MechanicalArmPresets.active,
+    presets: {
+      ...MechanicalArmPresets.active,
+      ...MechanicalArmPresets.lab,
+      sendGift: { ...MechanicalArmPresets.giftExample, background: true },
+    },
     bay: () => ({ ...bayPort, angle: -90, lift: 4 }),
     recycleMouth,
     home: () => ({ park: true }),
+  });
+  const interactions = createMechanicalInteractions({
+    table, stage, layer: $("mechanicalInteractionEffects"), arm, stageBox, point,
+    ready: () => !!state && !state.cardGate && !handToDeal && !spreadingHands.size,
+    wake: nextFrame, showAction: notice.showAction,
+  });
+  const holeShows = createMechanicalHoleShows({
+    table, arm, geometry: cardGeometry, wristAngle: cardWristAngle, makeTurnableCard,
+    ready: () => !state?.cardGate && !handToDeal && !spreadingHands.size,
+    canAnimate: () => animatesArm() && !document.hidden,
   });
 
   function enabled() {
@@ -129,6 +148,8 @@ const MechanicalTable = (() => {
 
   function clearHandEffects() {
     retireCardBatch();
+    finishHandSpreads();
+    holeShows.reset();
     clearTurnClock();
     submittedDeadline = undefined;
     clearHandStrength();
@@ -148,11 +169,13 @@ const MechanicalTable = (() => {
   function reset() {
     cancelAnimationFrame(frame);
     notice.reset();
+    inviting = false;
     clearPayouts();
     frame = bounds = null;
     latestReceipt = null;
     cardBatch = null;
     arm.reset();
+    interactions.reset();
     clearHandEffects();
     updateReserve(null);
     reserveAnchor = null;
@@ -176,7 +199,6 @@ const MechanicalTable = (() => {
       }
       table.querySelectorAll(".seat").forEach(seat => seat.remove());
       community.replaceChildren();
-      delete table.dataset.mechanicalViewer;
       container.querySelector(":scope > .my-hand")?.remove();
       syncTableOutfit();
       if (active) {
@@ -221,9 +243,16 @@ const MechanicalTable = (() => {
     return best;
   }
 
-  function bindSeats(players, viewerIndex = 0) {
+  function setSeatInvitation(spectating, hasSpace, waiting) {
+    inviting = spectating && hasSpace;
+    if (spectating) notice.setPersistent(hasSpace ? "点击空位入桌" : "座位已满，请等待空位");
+    else notice.setPersistent(waiting ? "已入桌，等待下一手" : "");
+  }
+
+  function bindSeats(players, viewerIndex = 0, seatedIds) {
     const indexed = players.map((player, index) => ({ player, index }));
-    const ordered = [...indexed.slice(viewerIndex), ...indexed.slice(0, viewerIndex)];
+    const ordered = [...indexed.slice(viewerIndex), ...indexed.slice(0, viewerIndex)]
+      .filter(({ player }) => !seatedIds || seatedIds.has(player.id));
     const slots = seatPlan(ordered);
     const occupants = new Map(ordered.map((occupant, index) => [slots[index], occupant]));
     const occupied = [];
@@ -239,6 +268,7 @@ const MechanicalTable = (() => {
       }
       if (!seat.isConnected) table.append(seat);
       const occupant = occupants.get(slot);
+      seat.querySelector(".mechanical-join-seat").hidden = !!occupant || !inviting;
       const id = occupant?.player.id;
       const changed = seat.dataset.playerId !== id;
       if (changed) {
@@ -299,6 +329,16 @@ const MechanicalTable = (() => {
         </div>
       </div>`;
     MechanicalReels.set(info.querySelector(".seat-stack"), 0, { minDigits: 5, instant: true });
+    const join = document.createElement("button");
+    join.className = "mechanical-join-seat";
+    join.type = "button";
+    join.hidden = true;
+    join.title = "点击空位入桌";
+    join.setAttribute("aria-label", join.title);
+    join.addEventListener("click", () => {
+      if (inviting && isSpectator) Net.send("room:sit");
+    });
+    info.append(join);
     return info;
   }
 
@@ -500,9 +540,11 @@ const MechanicalTable = (() => {
       const pocket = stageBox(reserve);
       reserveAnchor = { x: pocket.left + pocket.width / 2 - left, y: pocket.bottom - top - 49 };
       const pocketWidth = Math.round(pocket.width);
-      if (reserveStock.width !== pocketWidth) {
+      const looseLimit = looseChipLimit(pocket.width * stageScale);
+      if (reserveStock.width !== pocketWidth || reserveStock.looseLimit !== looseLimit) {
         reserveStock.width = pocketWidth;
-        reserveStock.inventory = layoutReservePiles(reserveStock.runs, pocketWidth);
+        reserveStock.looseLimit = looseLimit;
+        reserveStock.inventory = layoutReservePiles(reserveStock.runs, pocketWidth, looseLimit);
         chipsDirty = true;
       }
     }
@@ -546,6 +588,17 @@ const MechanicalTable = (() => {
     return card;
   }
 
+  function makeTurnableCard(front, back) {
+    const carrier = document.createElement("div");
+    carrier.className = "card mechanical-turnable-card";
+    carrier.setAttribute("aria-hidden", "true");
+    const plane = document.createElement("div");
+    plane.className = "mechanical-card-roll-plane";
+    plane.append(back, front);
+    carrier.append(plane);
+    return carrier;
+  }
+
   function cardWristAngle({ y }) {
     return y >= 135 ? 90 : -90;
   }
@@ -572,6 +625,7 @@ const MechanicalTable = (() => {
     const at = delivery ? delivery.target() : cardGeometry(card);
     const standard = standardCardSize();
     const sheet = sizePayload(card.cloneNode(true), standard);
+    holeShows.cleanCard(sheet);
     sheet.classList.remove("mechanical-pending", "seat-card-deal", "card-flip-in");
     sheet.classList.add("mechanical-carry", "mechanical-fold-card");
     let source = at;
@@ -686,7 +740,9 @@ const MechanicalTable = (() => {
 
   function confirmCardBatch(batch) {
     if (batch !== cardBatch || batch.pending.size) return;
-    if (!batch.sent && !isSpectator && Net.connected && gameState?.cardGate?.id === batch.id) {
+    const participating = gameState?.players.some(player => player.id === Net.playerId && player.hand.some(Boolean));
+    if (!batch.sent && !isSpectator && participating && (Net.connected || window.MechanicalLab?.active) &&
+        gameState?.cardGate?.id === batch.id) {
       batch.sent = true;
       Net.send("game:cardsReady", { id: batch.id });
     }
@@ -696,50 +752,94 @@ const MechanicalTable = (() => {
     if (batch) for (const land of batch.pending) land(false);
   }
 
+  function finishHandSpreads() {
+    for (const finish of spreadingHands) finish(false);
+  }
+
   function retireCardBatch() {
     const previous = cardBatch;
     cardBatch = null;
     finishCardBatch(previous);
   }
 
-  function queueCards(action, slots, batch = null) {
+  function spreadHand(entries, origin) {
+    return entries.map((entry, index) => {
+      const card = entry.card;
+      const { x, y } = entry.target();
+      const dx = origin.x - x, dy = origin.y - y;
+      const sign = index === 0 ? -1 : 1;
+      card.classList.add("mechanical-card-spreading");
+      card.classList.remove("mechanical-pending");
+      return card.animate([
+        { translate: `${dx}px ${dy}px`, rotate: "0deg", easing: "ease-in" },
+        { translate: `${dx * .91}px ${dy * .91 - 1}px`, rotate: `${sign * 1.3}deg`, offset: .19,
+          easing: "cubic-bezier(.15,.65,.32,1)" },
+        { translate: `${-dx * .05}px ${-dy * .05}px`, rotate: `${sign * .9}deg`, offset: .82,
+          easing: "ease-out" },
+        { translate: "0px 0px", rotate: "0deg" },
+      ], { duration: 240, fill: "both" });
+    });
+  }
+
+  function queueCards(action, groups, batch = null) {
     if (!animatesArm() || (batch && document.hidden)) return;
-    arm.enqueue(action, slots.map(({ key, card, backId }) => {
-      const faceUp = card.classList.contains("card-front") &&
-        (action === "reveal" || (!isSpectator && !!card.closest(".my-hand")));
-      let last = cardGeometry(card);
-      const entry = {
-        card,
-        backId,
-        target() {
-          if (entry.card.isConnected) last = cardGeometry(entry.card);
-          return last;
-        },
-      };
-      let standard, carrier;
-      deliveries.set(key, entry);
-      card.classList.add("mechanical-pending");
+    arm.enqueue(action, groups.map(slots => {
+      const entries = slots.map(slot => {
+        let last = cardGeometry(slot.card);
+        const entry = {
+          ...slot,
+          target() {
+            if (entry.card.isConnected) last = cardGeometry(entry.card);
+            return last;
+          },
+        };
+        deliveries.set(slot.key, entry);
+        slot.card.classList.add("mechanical-pending");
+        return entry;
+      });
+      const [lead, trailing] = entries;
+      const faceUp = lead.card.classList.contains("card-front") &&
+        (action === "reveal" || (!isSpectator && !!lead.card.closest(".my-hand")));
+      let standard, carrier, fan, landed = false;
+      function center() {
+        const a = lead.target();
+        if (!trailing) return a;
+        const b = trailing.target();
+        return { ...a, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      }
       function land(animate) {
-        if (entry.landed) return;
-        const current = deliveries.get(key) === entry;
-        if (current) deliveries.delete(key);
-        entry.card.classList.remove("mechanical-pending");
-        entry.landed = true;
-        entry.onArrival?.();
-        if (animate && action === "reveal" && entry.card.isConnected) {
-          entry.card.classList.add("mechanical-card-seated");
+        if (landed) return;
+        landed = true;
+        spreadingHands.delete(land);
+        for (const motion of fan ?? []) {
+          motion.effect.target.classList.remove("mechanical-card-spreading");
+          motion.cancel();
+        }
+        let current = false;
+        for (const entry of entries) {
+          if (deliveries.get(entry.key) === entry) {
+            deliveries.delete(entry.key);
+            current = true;
+          }
+          entry.card.classList.remove("mechanical-pending");
+          entry.landed = true;
+          entry.onArrival?.();
+          if (animate && action === "reveal" && entry.card.isConnected) {
+            entry.card.classList.add("mechanical-card-seated");
+          }
         }
         if (batch) {
           batch.pending.delete(land);
           confirmCardBatch(batch);
         }
         if (current && (faceUp || action === "reveal")) updateHandStrength();
+        if (action === "deal") holeShows.syncControls();
       }
       batch?.pending.add(land);
       return {
-        valid: () => !entry.landed,
+        valid: () => !landed,
         target() {
-          const target = entry.target();
+          const target = center();
           const wristAngle = cardWristAngle(target);
           carrier?.toggleAttribute("data-reverse-art", wristAngle > 0);
           return { ...target, wristAngle, angle: wristAngle + 90 };
@@ -748,22 +848,17 @@ const MechanicalTable = (() => {
         payload() {
           standard = standardCardSize();
           // This payload is created before the hatch opens and keeps its back through landing.
-          const back = createCardBackEl(entry.backId);
-          entry.dealtBack = back.dataset.cardBack;
+          const back = createCardBackEl(lead.backId);
+          for (const entry of entries) entry.dealtBack = back.dataset.cardBack;
           if (!faceUp) {
             carrier = sizePayload(back, standard);
-            carrier.toggleAttribute("data-reverse-art", cardWristAngle(entry.target()) > 0);
+            carrier.toggleAttribute("data-reverse-art", cardWristAngle(center()) > 0);
             return carrier;
           }
-          carrier = document.createElement("div");
-          carrier.className = "card mechanical-turnable-card";
-          carrier.setAttribute("aria-hidden", "true");
-          const plane = document.createElement("div");
-          plane.className = "mechanical-card-roll-plane";
-          const front = entry.card.cloneNode(true);
+          const front = lead.card.cloneNode(true);
           front.classList.remove("mechanical-pending", "mechanical-card-seated", "card-flip-in");
-          plane.append(back, front);
-          carrier.append(plane);
+          holeShows.cleanCard(front);
+          carrier = makeTurnableCard(front, back);
           return sizePayload(carrier, standard);
         },
         payloadOffset: () => ({ x: standard.height / 2 + jawReach, y: 0 }),
@@ -771,7 +866,16 @@ const MechanicalTable = (() => {
         payloadRoll: faceUp ? 180 : 0,
         onTurnover: SFX.flip,
         onRelease: () => SFX.deal(),
-        onLand: () => land(true),
+        onLand() {
+          if (!trailing || document.hidden || reduced.matches || !entries.every(entry => entry.card.isConnected)) {
+            land(true);
+            return;
+          }
+          fan = spreadHand(entries, center());
+          for (const entry of entries) entry.finishSpread = land;
+          spreadingHands.add(land);
+          Promise.allSettled(fan.map(motion => motion.finished)).then(() => land(true));
+        },
         onCancel: () => land(false),
       };
     }));
@@ -848,6 +952,7 @@ const MechanicalTable = (() => {
     fitStage();
     if (!measure()) return;
     renderInstruments(next);
+    interactions.refresh();
     const sameHand = last?.handNum === next.handNum;
     const freshDeal = handToDeal === next.handNum;
     if (last && !sameHand) deliveries.clear();
@@ -875,19 +980,23 @@ const MechanicalTable = (() => {
       if (delivery.card === card) continue;
       delivery.card = card;
       card.classList.remove("card-flip-in");
+      if (delivery.finishSpread) {
+        delivery.finishSpread(false);
+        continue;
+      }
       card.classList.add("mechanical-pending");
     }
     if (newBatch?.boardFrom === null || (!next.cardGate && freshDeal)) {
-      const cards = [0, 1].flatMap(round => hands.map(hand => hand[round]).filter(Boolean));
-      queueCards("deal", cards, newBatch);
+      queueCards("deal", hands.filter(hand => hand.length), newBatch);
       handToDeal = null;
     }
     if (newBatch && newBatch.boardFrom !== null) {
-      queueCards("reveal", board.slice(newBatch.boardFrom, next.community.length), newBatch);
+      queueCards("reveal", board.slice(newBatch.boardFrom, next.community.length).map(card => [card]), newBatch);
     } else if (!next.cardGate && sameHand && next.community.length > last.community.length) {
-      queueCards("reveal", board.slice(last.community.length, next.community.length));
+      queueCards("reveal", board.slice(last.community.length, next.community.length).map(card => [card]));
     }
     if (cardBatch && !cardBatch.pending.size) confirmCardBatch(cardBatch);
+    holeShows.render(next, last, hands, deliveries);
     updateHandStrength();
     const oldGroups = groups;
     placeWagerZones();
@@ -935,6 +1044,10 @@ const MechanicalTable = (() => {
   }
 
   function updateStack(element, player, snapshot, changed) {
+    if (player.joinsFromHand > snapshot.handNum && snapshot.handNum > 0) {
+      MechanicalReels.set(element, player.stack, { instant: true });
+      return;
+    }
     const account = payouts.get(snapshot.handNum)?.accounts.get(player.id);
     for (const payout of payouts.values()) {
       const earlier = payout.accounts.get(player.id);
@@ -949,7 +1062,7 @@ const MechanicalTable = (() => {
       return;
     }
     const initial = handToDeal === snapshot.handNum && snapshot.phase === "preflop"
-      ? player.stack + player.bet : player.stack;
+      ? player.stack + (player.bet ?? 0) : player.stack;
     if (changed) MechanicalReels.set(element, initial, { instant: true });
     MechanicalReels.set(element, player.stack, { initial });
   }
@@ -979,6 +1092,7 @@ const MechanicalTable = (() => {
   function absorbChips(payout, account, { credit, final, hits }, now) {
     account.delivered = final;
     account.shown = final ? account.final : account.balanceBeforePayout + credit;
+    if (final) settleReservePayout(payout, account);
     const { element } = account;
     if (!payoutSeat(account)) return;
     if (account.winner) pulseWinner(account, now, hits);
@@ -987,7 +1101,26 @@ const MechanicalTable = (() => {
 
   function payoutSeat({ element, id }) {
     const seat = element?.isConnected ? element.closest(".seat") : null;
-    return seat?.dataset.playerId === id ? seat : null;
+    return seat?.dataset.playerId === id && !seat.hasAttribute("data-waiting-for-hand") ? seat : null;
+  }
+
+  function payoutAnchor(account) {
+    if (account.winner && account.id === Net.playerId && reserveAnchor) {
+      const pile = reserveStock?.inventory?.piles.reduce((nearest, candidate) =>
+        !candidate.loose && (!nearest || Math.abs(candidate.x) < Math.abs(nearest.x)) ? candidate : nearest, null);
+      const chip = pile?.chips.at(-1);
+      return { x: reserveAnchor.x + (chip?.x ?? 0), y: reserveAnchor.y + (chip?.y ?? 0) };
+    }
+    const seat = payoutSeat(account);
+    if (seat) account.anchor = point(stageBox(seat.querySelector(".seat-medallion")));
+    return account.anchor;
+  }
+
+  function settleReservePayout(payout, account) {
+    if (account?.winner && account.id === Net.playerId && state?.handNum === payout.handNum) {
+      updateReserve(state.myChips);
+      measure();
+    }
   }
 
   function drawPayouts(now) {
@@ -1015,9 +1148,8 @@ const MechanicalTable = (() => {
       const active = timeline.draw(now, {
         origin,
         targetAt(account) {
-          const seat = payoutSeat(account);
-          if (seat) account.anchor = point(stageBox(seat.querySelector(".seat-medallion")));
-          return account.anchor && { x: offset.x + account.anchor.x, y: offset.y + account.anchor.y };
+          const anchor = payoutAnchor(account);
+          return anchor && { x: offset.x + anchor.x, y: offset.y + anchor.y };
         },
         drawChip: (at, value, angle, scale) => drawChip(at, { value, angle, scale }, payoutContext),
         hit(account, progress, final, lag) {
@@ -1046,6 +1178,8 @@ const MechanicalTable = (() => {
     }
     finalizePot(payout.handNum);
     payouts.delete(payout.handNum);
+    const local = payout.accounts.get(Net.playerId);
+    if (!local?.delivered) settleReservePayout(payout, local);
     chipsDirty = true;
   }
 
@@ -1118,12 +1252,15 @@ const MechanicalTable = (() => {
       const streetStart = betting ? (player.streetPaymentStart ?? 1) : payments.length;
       if (!potCounts) for (let i = 0; i < streetStart; i++) potPayments.push(payments[i]);
       if (!betting || !player.bet) return;
+      const seat = table.querySelector(".seat-" + index);
+      const zone = !seat?.hasAttribute("data-waiting-for-hand") && wagerZones.get(Number(seat?.dataset.mechanicalSlot));
+      if (!zone) {
+        if (!potCounts) potPayments.push(...payments.slice(streetStart));
+        return;
+      }
       live += player.bet;
       const counts = player.betChips ?? paymentCounts(payments.slice(streetStart));
       if (potCounts) counts.forEach((count, index) => { potCounts[index] -= count; });
-      const seat = table.querySelector(".seat-" + index);
-      const zone = wagerZones.get(Number(seat?.dataset.mechanicalSlot));
-      if (!zone) return;
       next.set(player.id, { id: player.id, at: zone.at, zone, amount: player.bet, name: player.name, counts });
     });
     const collected = Math.max(0, snapshot.pot - live);
@@ -1152,7 +1289,7 @@ const MechanicalTable = (() => {
         labelLayer.append(label);
         labels.set(id, label);
       }
-      label.style.left = group.at.x + "px";
+      label.style.left = group.at.x + group.inventory.labelShiftX + "px";
       label.style.top = group.at.y + group.inventory.labelOffset + "px";
       label.style.maxWidth = group.zone.width - 6 + "px";
       if (label.dataset.amount === String(group.amount) && label.title === group.inventory.description) continue;
@@ -1207,6 +1344,10 @@ const MechanicalTable = (() => {
       reserve.removeAttribute("aria-label");
       return;
     }
+    const local = payouts.get(state?.handNum)?.accounts.get(Net.playerId);
+    if (local?.winner && !local.delivered) {
+      counts = counts.map((count, index) => Math.max(0, count - local.counts[index]));
+    }
     if (reserveStock && counts.every((count, index) => count === reserveStock.counts[index])) return;
     const amount = counts.reduce((total, count, index) => total + count * DENOMINATIONS[index][0], 0);
     const runs = DENOMINATIONS.flatMap(([value], index) => counts[index] ? [{ value, count: counts[index] }] : []);
@@ -1218,20 +1359,21 @@ const MechanicalTable = (() => {
     chipsDirty = true;
   }
 
-  function layoutReservePiles(runs, width) {
+  function layoutReservePiles(runs, width, looseLimit) {
+    const [stacked, loose] = separateLooseChips(runs, looseLimit);
     const columns = Math.max(3, Math.floor((width - 60) / 41) + 1);
-    const pilesPerRun = runs.map(() => 1);
+    const pilesPerRun = stacked.map(() => 1);
     const desired = Math.min(columns * 2, RESERVE_POSITIONS.length,
-      runs.reduce((total, { count }) => total + Math.ceil(count / 10), 0));
+      stacked.reduce((total, { count }) => total + Math.ceil(count / 10), 0));
     // Split the largest stacks first. Each denomination keeps at least one visible stack.
-    for (let total = runs.length; total < desired; total++) {
+    for (let total = stacked.length; total < desired; total++) {
       let next = 0;
-      for (let i = 1; i < runs.length; i++) {
-        if (runs[i].count / pilesPerRun[i] > runs[next].count / pilesPerRun[next]) next = i;
+      for (let i = 1; i < stacked.length; i++) {
+        if (stacked[i].count / pilesPerRun[i] > stacked[next].count / pilesPerRun[next]) next = i;
       }
       pilesPerRun[next]++;
     }
-    const stacks = runs.flatMap(({ value, count }, index) => {
+    const stacks = stacked.flatMap(({ value, count }, index) => {
       const total = pilesPerRun[index];
       let remaining = count;
       return Array.from({ length: total }, (_, stack) => {
@@ -1251,13 +1393,23 @@ const MechanicalTable = (() => {
       const rise = 66 - Math.abs(offset) * 43 - Math.max(0, depth) * .7;
       return buildPile(values, index, offset * halfWidth, depth * .78, rise);
     });
-    piles.sort((a, b) => a.y - b.y);
-    return { piles, chips: piles.flatMap(pile => pile.chips) };
+    return combinePiles(piles, loose, { maxX: width / 2 - 21, maxY: 27 });
   }
 
-  function layoutWagerPiles(runs, count, { scale, height, direction }) {
-    const rise = Math.max(54, Math.min(96, count * .42));
-    const { piles, chips } = buildPiles(runs, rise);
+  function layoutWagerPiles(runs, count, { scale, width, height, direction }) {
+    const extraWidth = Math.min(126, Math.max(0, count - 40) * 1.55);
+    const chipsPerPile = extraWidth ? 6 : 9;
+    const positions = PILE_POSITIONS.slice();
+    // A large bet grows outward into shallow, staggered rows on the felt.
+    for (let x = 58; positions.length < Math.ceil(count / chipsPerPile) && x <= 136 && extraWidth; x += 23) {
+      positions.push([-x, -13, .86], [x, -11, .84], [-x + 9, 12, .68], [x - 7, 15, .75]);
+    }
+    const rise = extraWidth ? 48 - extraWidth * .09 : 54;
+    const { piles, chips } = buildPiles(runs, rise, {
+      positions, chipsPerPile, looseLimit: looseChipLimit(width),
+      looseBounds: { maxX: 43 + extraWidth / (2 * scale) },
+    });
+    const labelShiftX = extraWidth * .24 * direction;
     let labelOffset = height / 2 - 7;
     if (chips.length) {
       let left = Infinity, right = -Infinity;
@@ -1266,27 +1418,27 @@ const MechanicalTable = (() => {
         right = Math.max(right, chip.x);
       }
       const floor = Math.max(...piles.map(pile => pile.y));
-      const spread = Math.min(1, 58 / Math.max(1, right - left));
+      const spread = Math.min(scale, (58 * scale + extraWidth) / Math.max(1, right - left));
       let bottom = -Infinity;
-      // Bring the stacks closer together at large wagers and keep the chip faces full size.
       for (const part of [...piles, ...chips]) {
-        part.x = (part.x - (left + right) / 2) * spread * direction * scale;
+        part.x = (part.x - (left + right) / 2) * spread * direction + labelShiftX;
         part.y = (part.y - Math.max(0, floor - 9)) * scale;
         part.scale = scale;
         bottom = Math.max(bottom, part.y);
       }
       labelOffset = Math.max(labelOffset, bottom + 14 * CHIP_SCALE * scale + 8);
     }
-    return { piles, chips, labelOffset };
+    return { piles, chips, labelOffset, labelShiftX };
   }
 
-  function buildPiles(runs, maxRise, positions = PILE_POSITIONS) {
-    const values = runs.flatMap(({ value, count }) => Array(count).fill(value));
+  function buildPiles(runs, maxRise, { positions, chipsPerPile = 9, looseLimit, looseBounds }) {
+    const [stacked, loose] = separateLooseChips(runs, looseLimit);
+    const values = stacked.flatMap(({ value, count }) => Array(count).fill(value));
     if (!values.length) return { piles: [], chips: [] };
 
     const few = values.length <= 6;
-    const count = few ? runs.length : Math.min(positions.length, Math.max(3, Math.ceil(values.length / 9)));
-    const heights = few ? runs.map(run => run.count) : Array(count).fill(1);
+    const count = few ? stacked.length : Math.min(positions.length, Math.max(3, Math.ceil(values.length / chipsPerPile)));
+    const heights = few ? stacked.map(run => run.count) : Array(count).fill(1);
     for (let remaining = few ? 0 : values.length - count; remaining > 0; remaining--) {
       let next = 0;
       for (let index = 1; index < count; index++) {
@@ -1305,21 +1457,75 @@ const MechanicalTable = (() => {
       chipIndex += height;
       return buildPile(values.slice(start, chipIndex), index, x, y, maxRise);
     });
+    return combinePiles(piles, loose, looseBounds);
+  }
+
+  function looseChipLimit(width) {
+    return Math.max(0, Math.min(LOOSE_POSITIONS.length, Math.floor((width - 48) / 28)));
+  }
+
+  function separateLooseChips(runs, limit) {
+    const count = runs.reduce((total, run) => total + run.count, 0);
+    if (count < 24 || !limit) return [runs, []];
+    const stacked = runs.map(run => ({ ...run }));
+    const small = [5, 1, 10].map(value => stacked.find(run => run.value === value && run.count > 1)).filter(Boolean);
+    if (!small.length) return [runs, []];
+    const loose = [];
+    const desired = Math.min(limit, 2 + Math.floor(count / 34));
+    while (loose.length < desired && small.length) {
+      const run = small.shift();
+      loose.push(run.value);
+      if (--run.count > 1) small.push(run);
+    }
+    return [stacked, loose];
+  }
+
+  function chipNoise(seed) {
+    // A stable seed keeps the same pile from reshuffling when a snapshot repeats.
+    const bits = Math.imul(seed ^ 0x7f4a7c15, 0x45d9f3b);
+    return ((bits ^ (bits >>> 16)) >>> 0) / 0xffffffff;
+  }
+
+  function combinePiles(piles, loose, { maxX = 47, maxY = 28 } = {}) {
+    if (loose.length) {
+      const outer = Math.max(25, ...piles.map(pile => Math.abs(pile.x)));
+      const spread = Math.min(maxX, outer + 20);
+      const front = Math.max(...piles.map(pile => pile.y));
+      const singles = loose.map((value, index) => {
+        const [offset, depth] = LOOSE_POSITIONS[index];
+        const x = offset * spread + (chipNoise(881 + index * 19) - .5) * 4;
+        const nearest = piles.reduce((best, pile) => Math.abs(pile.x - x) < Math.abs(best.x - x) ? pile : best);
+        const leaning = (index === 2 || index === 3) && Math.abs(nearest.x - x) < 29;
+        const y = leaning ? Math.min(maxY, nearest.y + depth + 4) :
+          Math.min(maxY, Math.max(nearest.y, front - 8) + depth);
+        const twist = (chipNoise(563 + index * 61) - .5) * .27;
+        const angle = leaning ? Math.sign(x - nearest.x) * (.34 + Math.abs(twist)) : twist;
+        return { x, y, loose: true, chips: [{ value, x, y: y - (leaning ? 5 : 0), angle }] };
+      });
+      piles.push(...singles);
+    }
     piles.sort((a, b) => a.y - b.y);
     return { piles, chips: piles.flatMap(pile => pile.chips) };
   }
 
   function buildPile(values, index, x, y, maxRise) {
     const steps = Math.max(1, values.length - 1);
-    const lean = Math.sin(index * 2.7 + .9) * .48 * Math.min(1, 24 / steps);
     const rise = Math.min(5, maxRise / steps);
     const wobble = Math.min(.65, rise * .3);
-    const chips = values.map((value, level) => ({
-      value,
-      x: x + level * lean + Math.sin(level * 1.8 + index) * 1.1,
-      y: y - level * rise + Math.sin(level * 2.1 + index) * wobble,
-      angle: Math.sin(level * 1.4 + index * 3) * .065,
-    }));
+    const seed = index * 151 + 37;
+    const phase = chipNoise(seed) * Math.PI * 2;
+    const sway = Math.min(6.5, steps * .68) * (.62 + chipNoise(seed + 9) * .38);
+    const chips = values.map((value, level) => {
+      const t = level / steps;
+      const bend = sway * Math.sin(Math.PI * t) * Math.sin(phase + t * Math.PI * 3);
+      const step = (chipNoise(seed + level * 11) - .5) * Math.min(1, level) * 2.8;
+      return {
+        value,
+        x: x + bend + step,
+        y: y - level * rise + Math.sin(level * 2.1 + index) * wobble,
+        angle: Math.sin(level * 1.4 + phase) * .07 + (chipNoise(seed + level * 7) - .5) * .065,
+      };
+    });
     return { x, y, chips };
   }
 
@@ -1338,7 +1544,10 @@ const MechanicalTable = (() => {
     }
     const compact = height < 60;
     const rise = Math.max(14, Math.min(64, height - 49));
-    const { piles, chips } = buildPiles(runs, rise, positions);
+    const { piles, chips } = buildPiles(runs, rise, {
+      positions, looseLimit: looseChipLimit(Math.min(width, height * 3)),
+      looseBounds: { maxX: width / 2 - 22, maxY: 28 },
+    });
     if (!chips.length) return { piles, chips };
     const parts = [...piles, ...chips];
     const depth = compact ? .55 : 1;
@@ -1551,11 +1760,11 @@ const MechanicalTable = (() => {
       if (!pile.chips.length) continue;
       const { x, y } = chipPoint(group, pile);
       const scale = pile.scale ?? 1;
-      const radius = (20 + Math.min(8, pile.chips.length * .45)) * scale;
+      const radius = (pile.loose ? 17 : 20 + Math.min(8, pile.chips.length * .45)) * scale;
       const shadowOffset = group.zone ? 1 : scale;
       context.save();
-      context.translate(x + 4 * shadowOffset, y + 9 * shadowOffset);
-      context.scale(1, .57);
+      context.translate(x + (pile.loose ? 2 : 4) * shadowOffset, y + (pile.loose ? 7 : 9) * shadowOffset);
+      context.scale(1, pile.loose ? .43 : .57);
       const falloff = context.createRadialGradient(0, 0, 3, 0, 0, radius);
       falloff.addColorStop(0, "#3e2b1e76");
       falloff.addColorStop(.48, "#3e2b1e3c");
@@ -1650,7 +1859,7 @@ const MechanicalTable = (() => {
     if (arm.tick(now) || sweep || wagers.size || payouts.size || turnClock) nextFrame();
   }
 
-  function printReceipt(snapshot, settlement) {
+  function printReceipt(snapshot, settlement, history = false) {
     const { winners = [], refunds = [] } = settlement;
     const paper = receiptTemplate.content.firstElementChild.cloneNode(true);
     paper.querySelector("h2").textContent = `第 ${String(snapshot.handNum).padStart(3, "0")} 手 · 结算单`;
@@ -1674,7 +1883,7 @@ const MechanicalTable = (() => {
       identity.append(name, rank);
       const balance = document.createElement("span");
       balance.className = "mechanical-receipt-balance";
-      const net = (award?.amount ?? 0) + (refund?.amount ?? 0) - player.totalBet;
+      const net = player.delta ?? ((award?.amount ?? 0) + (refund?.amount ?? 0) - player.totalBet);
       balance.textContent = signedCurrency.format(net);
       if (refund) {
         const returned = document.createElement("small");
@@ -1683,8 +1892,16 @@ const MechanicalTable = (() => {
       }
       const cards = document.createElement("span");
       cards.className = "mechanical-result-hand";
-      if (snapshot.isSpectatorView || (!player.folded && snapshot.phase === "showdown")) {
+      const hostPrivate = isSpectator && player.id === roomRoster?.hostId;
+      if (history) {
+        cards.append(...player.hand.map(createCardEl));
+      } else if (hostPrivate && !player.folded) {
+        cards.append(...player.hand.map((card, slot) => slot === player.shownHoleIndex && card
+          ? createCardEl(card) : createCardBackEl(player.cardBack)));
+      } else if (!hostPrivate && (snapshot.isSpectatorView || (!player.folded && snapshot.phase === "showdown"))) {
         cards.append(...player.hand.filter(Boolean).map(createCardEl));
+      } else if (player.hand[player.shownHoleIndex]) {
+        cards.append(createCardEl(player.hand[player.shownHoleIndex]));
       }
       if (award) {
         const stamp = document.createElement("span");
@@ -1697,9 +1914,10 @@ const MechanicalTable = (() => {
     });
     paper.querySelector("ul").replaceChildren(...rows);
     const time = paper.querySelector("time");
-    const printedAt = new Date();
+    const printedAt = new Date(settlement.keepsake?.recordedAt ?? Date.now());
     time.dateTime = printedAt.toISOString();
     time.textContent = printedAt.toLocaleTimeString("zh-CN", { hour12: false });
+    if (settlement.keepsake) ReceiptArchive.decorate(paper, settlement.keepsake, history, snapshot.handNum);
     return paper;
   }
 
@@ -1743,6 +1961,7 @@ const MechanicalTable = (() => {
     result.replaceChildren(paper);
     carrier?.remove();
     result.hidden = false;
+    ReceiptArchive.setCurrentReceipt(true);
     const scale = fitReceipt(paper);
     if (!from?.width || reduced.matches) {
       finishReceiptPresentation(ticket);
@@ -1768,6 +1987,7 @@ const MechanicalTable = (() => {
     ticket.animation = null;
     reportReceiptReady(ticket);
     refreshNextHand();
+    if (ticket.keepsake) ReceiptArchive.stamp(ticket.paper);
   }
 
   function showReceiptInstantly(ticket) {
@@ -1786,6 +2006,7 @@ const MechanicalTable = (() => {
     if (receiptCountdown) clearInterval(receiptCountdown);
     receiptCountdown = null;
     latestReceipt = null;
+    ReceiptArchive.setCurrentReceipt(false);
     result.replaceChildren();
     result.hidden = true;
   }
@@ -1794,26 +2015,33 @@ const MechanicalTable = (() => {
     const ticket = latestReceipt;
     if (!ticket?.ready) return;
     const remaining = ticket.endsAt === undefined ? null : Math.max(0, Math.ceil((ticket.endsAt - performance.now()) / 1000));
-    const host = isHost && !isSpectator;
+    const { approvers = [], confirmed = [] } = ticket.nextHand ?? {};
+    const voting = approvers.length > 0;
+    const eligible = !isSpectator && (voting ? approvers.includes(Net.playerId) : isHost);
+    const voted = confirmed.includes(Net.playerId);
     const starting = remaining === 0 && ticket.canStart !== false;
-    ticket.button.disabled = !host || starting || !Net.connected;
-    ticket.showButton.disabled = ticket.handShown || remaining === 0 || !Net.connected;
-    if (starting) ticket.button.textContent = "正在开局…";
-    else if (remaining === 0 && !host) ticket.button.textContent = "等待玩家入座";
-    else {
-      const label = host ? "开始下一手" : "等待房主开始";
-      ticket.button.textContent = remaining > 0 ? `${label} · ${remaining}s` : label;
-    }
+    const connected = Net.connected || window.MechanicalLab?.active;
+    ticket.button.disabled = !eligible || voted || starting || !connected;
+    ticket.showButton.disabled = ticket.handShown || remaining === 0 || !connected;
+    let label;
+    if (starting) label = "正在开局…";
+    else if (remaining === 0 && !eligible) label = "等待玩家入座";
+    else if (voting) label = voted ? "已确认" : eligible
+      ? (approvers.length > 1 ? "确认下一手" : "开始下一手") : "等待纪念票玩家";
+    else label = isSpectator ? "观战中" : eligible ? "开始下一手" : "等待房主开始";
+    const progress = approvers.length > 1 ? ` (${confirmed.length}/${approvers.length})` : "";
+    ticket.button.textContent = label + progress + (remaining > 0 ? ` · ${remaining}s` : "");
     if (remaining === 0 && receiptCountdown) {
       clearInterval(receiptCountdown);
       receiptCountdown = null;
     }
   }
 
-  function syncNextHand({ receiptId, remainingMs, nextHandDelay, canStart }) {
+  function syncNextHand({ receiptId, remainingMs, nextHandDelay, canStart, nextHand }) {
     const ticket = latestReceipt;
     if (!ticket || ticket.id !== receiptId) return;
     ticket.canStart = canStart;
+    if (nextHand) ticket.nextHand = nextHand;
     const delay = receiptId ? remainingMs : nextHandDelay * 1000;
     if (Number.isFinite(delay)) {
       ticket.endsAt = Math.min(ticket.endsAt ?? Infinity, performance.now() + delay);
@@ -1823,12 +2051,13 @@ const MechanicalTable = (() => {
   }
 
   function showReceiptHand({ receiptId, playerId, hand, rank }) {
+    if (isSpectator && playerId === roomRoster?.hostId) return;
     const ticket = latestReceipt;
     if (!ticket || ticket.id !== receiptId || hand?.length !== 2 || !hand.every(Boolean)) return;
     const row = ticket.paper.querySelector(`li[data-player-id="${CSS.escape(playerId)}"]`);
     const cards = row?.querySelector(".mechanical-result-hand");
-    if (!cards || cards.childElementCount) return;
-    cards.append(...hand.map(createCardEl));
+    if (!cards || cards.querySelectorAll(".card-front").length === 2) return;
+    cards.replaceChildren(...hand.map(createCardEl));
     if (rank) row.querySelector(".mechanical-receipt-identity small").textContent = rank;
     if (playerId !== Net.playerId) return;
     ticket.handShown = true;
@@ -1856,9 +2085,11 @@ const MechanicalTable = (() => {
     showResult(snapshot, settlement, true);
   }
 
-  function showResult(snapshot, settlement = {}, instant = false) {
-    if (!snapshot || !container.classList.contains("active") || latestReceipt?.handNum === snapshot.handNum) return;
-    if (!payouts.has(snapshot.handNum)) {
+  function showResult(snapshot, settlement = {}, instant = false, preview = false) {
+    if (!snapshot || !container.classList.contains("active")) return;
+    if (preview) clearReceipt();
+    else if (latestReceipt?.handNum === snapshot.handNum) return;
+    if (!preview && !payouts.has(snapshot.handNum)) {
       finalizedHand = snapshot.handNum;
       sweep = null;
       wagers.clear();
@@ -1868,8 +2099,9 @@ const MechanicalTable = (() => {
     const paper = printReceipt(snapshot, settlement);
     const button = paper.querySelector(".mechanical-receipt-next");
     const showButton = paper.querySelector(".mechanical-receipt-show");
-    const handShown = !!paper.querySelector(`li[data-player-id="${CSS.escape(Net.playerId || "")}"] .mechanical-result-hand .card`);
-    const ticket = latestReceipt = { handNum: snapshot.handNum, id: settlement.receiptId, paper, button, showButton, handShown };
+    const handShown = paper.querySelectorAll(`li[data-player-id="${CSS.escape(Net.playerId || "")}"] .mechanical-result-hand .card-front`).length === 2;
+    const ticket = latestReceipt = { handNum: snapshot.handNum, id: settlement.receiptId, paper, button, showButton, handShown,
+      keepsake: settlement.keepsake, nextHand: settlement.nextHand };
     showButton.hidden = isSpectator || !settlement.showHandPlayerIds?.includes(Net.playerId);
     if (handShown) showButton.textContent = "已展示";
     showButton.addEventListener("click", () => {
@@ -1878,14 +2110,14 @@ const MechanicalTable = (() => {
       }
     });
     button.addEventListener("click", () => {
-      if (ticket === latestReceipt && ticket.ready && isHost && !isSpectator) Net.send("game:nextHand", { receiptId: ticket.id });
+      if (ticket === latestReceipt && ticket.ready && !button.disabled) Net.send("game:nextHand", { receiptId: ticket.id });
     });
     if (!instant && !document.hidden && animatesArm() && (bounds || measure())) {
       let length;
       arm.enqueue("receipt", {
         valid: () => latestReceipt === ticket && !ticket.presented,
         target: printOutlet.pose,
-        ready: () => !payouts.has(ticket.handNum),
+        ready: () => preview || !payouts.has(ticket.handNum),
         outlet: printOutlet,
         payload: () => mountReceipt(ticket.paper),
         feedLength(carrier) { return length = parseFloat(carrier.style.height); },
@@ -1905,6 +2137,7 @@ const MechanicalTable = (() => {
   const geometryObserver = new ResizeObserver(() => {
     if (!enabled()) return;
     fitStage();
+    interactions.placeMenu();
     if (reserveStock && bounds && measure()) {
       chipsDirty = true;
       nextFrame();
@@ -1915,6 +2148,8 @@ const MechanicalTable = (() => {
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) {
       finishCardBatch(cardBatch);
+      finishHandSpreads();
+      holeShows.finishJobs();
       updateHandStrength(false);
       if (latestReceipt && !latestReceipt.ready) showReceiptInstantly(latestReceipt);
     } else refreshNextHand();
@@ -1923,6 +2158,7 @@ const MechanicalTable = (() => {
   reduced.addEventListener("change", () => {
     if (!enabled() || !reduced.matches) return;
     finishCardBatch(cardBatch);
+    finishHandSpreads();
     flipPhase(phaseLabel.getAttribute("aria-label"), false);
     updateHandStrength(false);
     clearPayouts();
@@ -1933,6 +2169,6 @@ const MechanicalTable = (() => {
     nextFrame();
   });
 
-  return { enabled, animatesArm, setStyle, reset, notify: notice.show, startHand, bindSeats, updateSeatMarkers, syncTurn, canAct, submitTurn, acceptTurnPrompt, chipFaces,
-    emptyCardSlot, deliveryCardBack, communitySlot, beforeRender, updateStack, render, showResult, showReceiptHand, restoreReceipt, syncNextHand, refreshNextHand, clearHandStrength };
+  return { enabled, animatesArm, setStyle, reset, notify: notice.show, announce: notice.announce, startHand, setSeatInvitation, bindSeats, updateSeatMarkers, syncTurn, canAct, submitTurn, acceptTurnPrompt, chipFaces,
+    emptyCardSlot, deliveryCardBack, communitySlot, beforeRender, updateStack, render, showResult, showReceiptHand, restoreReceipt, syncNextHand, refreshNextHand, clearHandStrength, printReceipt };
 })();

@@ -2,7 +2,7 @@
  * @typedef {{x:number,y:number,angle?:number,lift?:number,width?:number,wristAngle?:number}} ArmTarget
  * @typedef {{pose:function():ArmTarget,layer:HTMLElement,setFeeding:function(boolean):void}} ArmOutlet
  * @typedef {{pose:ArmTarget,socket:ArmTarget,tangent:{x:number,y:number},element:HTMLElement|null,
- *   target:ArmTarget,mode:"slide"|"drop"|"place"|"recycle"|"none"}} ArmRelease
+ *   target:ArmTarget,mode:"slide"|"drop"|"place"|"recycle"|"none",time?:number,velocity?:ArmTarget}} ArmRelease
  * @typedef {{target:ArmTarget|function():ArmTarget,source?:ArmTarget|function():ArmTarget,
  *   approach?:function():ArmTarget,
  *   valid?:function():boolean,ready?:function():boolean,
@@ -12,15 +12,18 @@
  *   wristAngle?:number|function():number,
  *   onGrab?:function(HTMLElement):void,onCarry?:function(ArmRelease):void,onTurnover?:function():void,
  *   onRelease?:function(ArmRelease):boolean|void,onLand?:function():void,
- *   onComplete?:function():void,onCancel?:function():void}} ArmTask
+ *   onStart?:function():void,onComplete?:function():void,onCancel?:function():void}} ArmTask
  *
  * Targets use table-relative CSS pixels. A target callback lets a moving table
  * slot supply fresh coordinates at phase boundaries and during payload landing.
  * The optional release hook can return true to take ownership of the payload.
+ * onStart fires after validity and readiness checks, just as the first phase begins.
  * onComplete marks the end of arm motion for the task. onLand marks payload arrival.
  * payloadRoll turns the mounted object about the tool axis in the rollPayload phase.
  * Outlet jobs supply feedLength in CSS pixels along the feed direction. By
- * default they use the card bay. ready() can hold a job at the head of the FIFO.
+ * default they use the card bay. A preset marked background waits behind queued
+ * table jobs. Phase at/callback fields can resolve named task waypoints and hooks.
+ * Effect and release phases pass their configured duration to the named hook.
  */
 function createMechanicalArmActions({ rig, layer, feedLayer, recycleLayer, presets, bay, recycleMouth, home }) {
   const { motion, hardware } = rig;
@@ -114,6 +117,7 @@ function createMechanicalArmActions({ rig, layer, feedLayer, recycleLayer, prese
     active.feedMotion?.cancel();
     active.staged = null;
     active.payload = element;
+    active.released = false;
     element.classList.add("mechanical-carry");
     element.dataset.armMount = "carried";
     place(element, payloadPose(frame, element));
@@ -127,15 +131,18 @@ function createMechanicalArmActions({ rig, layer, feedLayer, recycleLayer, prese
       target, mode: active.preset.release.mode };
   }
 
-  function release(now, frame) {
+  function release(now, frame, callback = "onRelease", dwell) {
     if (active.released) return;
     active.released = true;
     const { task, preset, payload } = active;
     const event = feedback(frame, resolve(task.target));
+    event.time = now;
+    event.velocity = frame.velocity;
+    if (payload) place(payload, event.pose);
     active.payload = null;
     const recycling = event.mode === "recycle";
     cue(recycling ? "recycle" : "release", now, { hatch: false, eject: !!payload && ["slide", "drop"].includes(event.mode) });
-    if (task.onRelease?.(event) === true) return;
+    if (task[callback]?.(event, dwell) === true) return;
     if (!payload || event.mode === "none") {
       payload?.remove();
       task.onLand?.();
@@ -152,6 +159,27 @@ function createMechanicalArmActions({ rig, layer, feedLayer, recycleLayer, prese
       return;
     }
     flights.push({ task, payload, event, start: now, settings: preset.release, curve: easing(preset.release.easing) });
+  }
+
+  function releaseInMotion(time, frame, phase) {
+    const payload = active.payload;
+    const sample = at => payloadPose({ pose: motion.poseAt(at) }, payload);
+    const before = sample(time - 4), after = sample(time + 4);
+    const velocity = { x: (after.x - before.x) / 8, y: (after.y - before.y) / 8,
+      angle: angleDelta(before.angle, after.angle) / 8, lift: (after.lift - before.lift) / 8 };
+    const rate = Math.hypot(velocity.x, velocity.y);
+    const tangent = rate ? { x: velocity.x / rate, y: velocity.y / rate } : frame.tangent;
+    release(time, { ...frame, pose: motion.poseAt(time), tangent, velocity }, phase.callback, phase.flightDuration);
+  }
+
+  function motionStep(phase, start, duration) {
+    const step = { duration: phase.duration };
+    if (phase.releaseAt === undefined) return step;
+    const at = start + duration * phase.releaseAt;
+    step.release = (time, frame) => {
+      if (time >= at && !active.released && active.payload) releaseInMotion(at, frame, phase);
+    };
+    return step;
   }
 
   function updateRecycler(now) {
@@ -299,17 +327,29 @@ function createMechanicalArmActions({ rig, layer, feedLayer, recycleLayer, prese
       };
     },
     pickup(phase, now) {
-      const fromBay = !active.task.source && phase.hatch;
-      const sourceAt = () => ({ angle: 0, ...(resolve(active.task.source) ?? bay()) });
+      const source = active.task[phase.at ?? "source"];
+      const fromBay = !source && phase.hatch;
+      const sourceAt = () => ({ angle: 0, ...(resolve(source) ?? bay()) });
       const grip = phase.grip ?? 80;
       const duration = Math.max(1, phase.duration - motion.followDelay);
-      motion.move({ ...sourceAt(), extension: 0 }, { ...phase, duration, aim: true, jointPath: true,
+      const sourcePose = sourceAt();
+      const stroke = phase.stroke ?? 0;
+      const approach = advance(sourcePose, sourcePose.angle, -stroke);
+      motion.move({ ...sourcePose, ...approach, extension: 0 }, { ...phase, duration, aim: true, jointPath: true,
         easing: [0.4, 0, 0.2, 1] }, now);
       let contact = now + duration + motion.followDelay;
-      let feeding = false, touched = false;
+      let feeding = false, touched = false, extended = false;
+      if (stroke) cue("prepare", now);
       return {
         duration: contact - now + grip,
         advance(time, _frame, step) {
+          if (stroke && !extended && time >= contact) {
+            extended = true;
+            const reach = phase.reach ?? 60;
+            motion.extend(stroke, reach, time);
+            contact = time + reach;
+            step.until = contact + grip;
+          }
           if (fromBay && !feeding && time >= contact - 80) {
             feeding = true;
             cue("feed", time, { hatch: true, feed: true });
@@ -332,7 +372,7 @@ function createMechanicalArmActions({ rig, layer, feedLayer, recycleLayer, prese
     },
     travel(phase, now) {
       const from = motion.pose;
-      const target = resolve(phase.approach ? active.task.approach : active.task.target);
+      const target = resolve(active.task[phase.at ?? (phase.approach ? "approach" : "target")]);
       const vector = direction(from, target);
       const clearance = Math.min(phase.shortOf ?? 0, vector.distance * .55);
       const end = { x: target.x - vector.x * clearance,
@@ -343,10 +383,10 @@ function createMechanicalArmActions({ rig, layer, feedLayer, recycleLayer, prese
       const wristAngle = resolve(active.task.wristAngle) ?? phase.wristAngle ?? phase.angle ?? target.angle ??
         Math.atan2(vector.y, vector.x) * 180 / Math.PI;
       const controls = typeof phase.controls === "function" ? phase.controls(from, end) : phase.controls;
-      const duration = Math.max(1, phase.duration - motion.followDelay);
+      const delay = phase.syncJoints ? 0 : motion.followDelay;
+      const duration = Math.max(1, phase.duration - delay);
       motion.move(end, { ...phase, duration, aim: true, wristAngle, controls: controls ?? pathControls(from, end, phase.bend) }, now);
-      const releaseTime = phase.releaseAt === undefined ? null : now + duration * phase.releaseAt + motion.followDelay;
-      const step = { duration: Math.max(phase.duration, releaseTime ? releaseTime - now : 0), releaseTime };
+      const step = motionStep(phase, now + delay, duration);
       if (phase.scaleTo !== undefined) {
         const initial = parseFloat(active.payload.style.scale) || 1;
         const curve = easing([.35, 0, .25, 1]);
@@ -357,9 +397,13 @@ function createMechanicalArmActions({ rig, layer, feedLayer, recycleLayer, prese
       }
       return step;
     },
+    articulate(phase, now) {
+      motion.articulate(resolve(active.task[phase.at]) ?? {}, phase, now);
+      return motionStep(phase, now, phase.duration);
+    },
     preparePlacement(phase, now) {
       const contact = placementContact();
-      dockMove({ ...contact, ...advance(contact, contact.angle, -wristStroke), extension: 0,
+      dockMove({ ...contact, ...advance(contact, contact.angle, -(phase.stroke ?? wristStroke)), extension: 0,
         lift: phase.lift }, phase.duration, now, { aim: true, jointPath: true });
       return { duration: phase.duration };
     },
@@ -380,14 +424,15 @@ function createMechanicalArmActions({ rig, layer, feedLayer, recycleLayer, prese
       };
     },
     placePayload(phase, now) {
-      motion.extend(wristStroke, phase.duration, now);
+      const stroke = phase.stroke ?? wristStroke;
+      motion.extend(stroke, phase.duration, now);
       let corrected = false;
       return {
         duration: phase.duration,
         advance(time, frame, step) {
           if (time < step.until || corrected || direction(frame.pose, placementContact()).distance <= 2) return;
           corrected = true;
-          dockMove({ ...placementContact(), extension: wristStroke }, 115, time, { aim: true });
+          dockMove({ ...placementContact(), extension: stroke }, 115, time, { aim: true });
           step.until = time + 115;
         },
         arrive(time, frame) {
@@ -401,11 +446,21 @@ function createMechanicalArmActions({ rig, layer, feedLayer, recycleLayer, prese
       return { duration: phase.duration };
     },
     hold(phase, now) {
-      motion.move({}, { ...phase, state: "holding" }, now);
+      const duration = phase.duration ?? Math.max(1, resolve(active.task[phase.until]) - now);
+      motion.move({}, { ...phase, duration, state: "holding" }, now);
+      return { duration };
+    },
+    extendTool(phase, now) {
+      motion.extend(phase.extension, phase.duration, now);
+      return { duration: phase.duration };
+    },
+    effect(phase, now, frame) {
+      if (phase.aperture !== undefined) cue("aim", now, { aperture: phase.aperture });
+      active.task[phase.callback]?.(feedback(frame, resolve(active.task.target)), phase.duration);
       return { duration: phase.duration };
     },
     release(phase, now, frame) {
-      release(now, frame);
+      release(now, frame, phase.callback, phase.duration);
       return { duration: phase.duration ?? 0 };
     },
     feedRecycler(phase) {
@@ -455,18 +510,21 @@ function createMechanicalArmActions({ rig, layer, feedLayer, recycleLayer, prese
 
   function startNext(now, frame) {
     while (queue.length) {
-      const { task, preset } = queue[0];
+      const tableJob = queue.findIndex(entry => !entry.preset.background);
+      const index = tableJob < 0 ? 0 : tableJob;
+      const { task, preset } = queue[index];
       if (task.valid?.() === false) {
-        queue.shift();
+        queue.splice(index, 1);
         task.onCancel?.();
         continue;
       }
-      if (task.ready?.() === false) return;
-      queue.shift();
+      if ((preset.background && (flights.length || shred)) || task.ready?.() === false) return;
+      queue.splice(index, 1);
       active = { task, preset, phaseIndex: 0 };
       returning = false;
       const kind = preset.phases[0]?.kind;
       cue(kind === "pickup" || kind === "stageOutlet" ? "prepare" : "aim", now, { hatch: false, press: true });
+      task.onStart?.();
       nextPhase(now, frame);
       return;
     }
@@ -516,7 +574,7 @@ function createMechanicalArmActions({ rig, layer, feedLayer, recycleLayer, prese
         place(payload, carried.pose);
         task.onCarry?.(carried);
       }
-      if (step.releaseTime != null && now >= step.releaseTime) release(now, frame);
+      step.release?.(now, frame);
       if (now >= step.until && (step.ready?.() ?? true)) {
         step.arrive?.(now, frame);
         nextPhase(now, frame);

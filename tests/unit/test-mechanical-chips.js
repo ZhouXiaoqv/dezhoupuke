@@ -10,18 +10,23 @@ function withdrawal(inventory, amount, expected, balance) {
   assert.equal(chipTotal(chips), chipTotal(inventory) - amount);
 }
 
-assert.deepEqual(startingChips(2000), [10, 10, 10, 10, 20, 100]);
+const initialChips = [10, 10, 12, 15, 18, 20];
+assert.deepEqual(startingChips(2000), initialChips);
 assert.equal(chipTotal(startingChips(1500)), 1500);
 assert.equal(chipTotal(startingChips(10000)), 10000);
 withdrawal([0, 0, 1, 1, 0, 10], 36, [0, 0, 1, 1, 0, 6], [0, 0, 0, 0, 0, 4]);
 withdrawal([0, 0, 1, 2, 0, 0], 36, [0, 0, 1, 1, 1, 1], [0, 0, 0, 0, 0, 4]);
 withdrawal([0, 1, 3, 0, 0, 0], 60, [0, 0, 3, 0, 0, 0], [0, 1, 0, 0, 0, 0]);
 withdrawal([1, 1, 3, 0, 0, 0], 110, [0, 1, 3, 0, 0, 0], [1, 0, 0, 0, 0, 0]);
-withdrawal([10, 10, 10, 10, 20, 100], 2000, [10, 10, 10, 10, 20, 100], [0, 0, 0, 0, 0, 0]);
+withdrawal(initialChips, 2000, initialChips, [0, 0, 0, 0, 0, 0]);
 
 const tableStyle = 'mechanical';
 const room = new Room('TESTCHIPS', 'big', 'Big', null, { tableStyle });
 room.addPlayer('short', 'Short', null);
+for (const player of room.players.values()) {
+  assert.equal(player.stack, 2000);
+  assert.deepEqual(player.chips, initialChips);
+}
 const players = [
   { id: 'big', name: 'Big', stack: 150, chips: [0, 1, 0, 10, 0, 0] },
   { id: 'short', name: 'Short', stack: 240, chips: [0, 0, 10, 4, 0, 0] },

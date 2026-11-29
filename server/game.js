@@ -15,7 +15,7 @@ const { emptyChips, chipTotal, startingChips, addChips, transferChips } = requir
 const SB = 10;
 const BB = 20;
 const START_STACK = 2000;
-const MECHANICAL_TURN_MS = 20_000;
+const MECHANICAL_TURN_MS = 30_000;
 
 // ===== Deck =====
 function createDeck(shortDeck = false) {
@@ -322,6 +322,7 @@ class Game {
         cardBack: p.cardBack || 'default-blue',
         pet: p.pet || p.publicProfile?.pet || '',
         publicProfile: p.publicProfile || null,
+        ...(p.shownHoleIndex != null && { shownHoleIndex: p.shownHoleIndex }),
         // Only send hand cards to the owning player (handled per-client)
         hand: p.hand,
       })),
@@ -355,18 +356,23 @@ class Game {
     if (chips) state.myChips = chips.slice();
     state.players = state.players.map(p => ({
       ...p,
-      hand: p.id === playerId ? p.hand : (p.hand.length > 0 && !p.folded && (this.phase === 'showdown' || this.revealedHands.has(p.id)) ? p.hand : p.hand.map(() => null)),
+      hand: p.id === playerId ? p.hand : this.publicHand(p),
     }));
     return state;
   }
 
-  // Get state for spectators (no hole cards, only showdown reveals)
+  publicHand(player) {
+    if (!player.folded && (this.phase === 'showdown' || this.revealedHands.has(player.id))) return player.hand;
+    return player.hand.map((card, index) => index === player.shownHoleIndex ? card : null);
+  }
+
+  // Only showdown and explicitly revealed cards are visible to spectators.
   getStateForSpectator() {
     const state = this.getState();
     state.isSpectatorView = true;
     state.players = state.players.map(p => ({
       ...p,
-      hand: (p.hand.length > 0 && !p.folded && (this.phase === 'showdown' || this.revealedHands.has(p.id))) ? p.hand : p.hand.map(() => null),
+      hand: this.publicHand(p),
     }));
     return state;
   }
@@ -400,6 +406,7 @@ class Game {
 
     for (const p of this.players) {
       p.hand = [];
+      delete p.shownHoleIndex;
       p.bet = 0;
       p.totalBet = 0;
       p.folded = p.stack <= 0 || !p.connected;
@@ -843,6 +850,19 @@ class Game {
     const best = evaluateHand([...hand, ...this.community]);
     if (best) return best.name;
     if (hand.length === 2) return HAND_NAMES[Number(hand[0].rank === hand[1].rank)];
+  }
+
+  revealHoleCard(playerId, handNum, slot) {
+    if (this.tableStyle !== 'mechanical' || this.handSettled || handNum !== this.handNum ||
+        !['preflop', 'flop', 'turn', 'river'].includes(this.phase)) return '当前不能亮牌';
+    const player = this.players.find(p => p.id === playerId);
+    if (!player?.connected || player.folded || player.hand.length !== 2 || (slot !== 0 && slot !== 1)) return '这张底牌不能亮出';
+    if (player.shownHoleIndex != null) return '本手已经亮过一张底牌';
+
+    player.shownHoleIndex = slot;
+    this.broadcastState();
+    this.broadcast('game:holeShown', { handNum, playerId, name: player.name, slot });
+    return null;
   }
 
   handleShowHandChoice(playerId, show) {
