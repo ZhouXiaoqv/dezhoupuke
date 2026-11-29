@@ -15,7 +15,8 @@ const MechanicalActionDesk = (() => {
   let touchPointer = null;
 
   MechanicalReels.set(amount, 0, { minDigits: 5, quick: true, label: "下注或加注总额" });
-  MechanicalReels.set(callAmount, 0, { minDigits: 4, quick: true });
+  const callDigits = document.documentElement.classList.contains("mobile-table-device") ? 5 : 4;
+  MechanicalReels.set(callAmount, 0, { minDigits: callDigits, quick: true });
 
   function setAmount(value) {
     const { min, max } = sizingData;
