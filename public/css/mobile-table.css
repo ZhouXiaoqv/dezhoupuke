@@ -60,14 +60,26 @@ html.mobile-table-active body {
   touch-action: pan-y;
   overscroll-behavior: contain;
 }
+.mobile-table-active #table-container.mechanical-table.active ~ .table-console .receipt-archive-panel.open {
+  --archive-drawer-height: calc(var(--mobile-viewport-height, 100dvh) - var(--mobile-safe-top) - var(--mechanical-desk-clearance));
+  --showcase-ticket-height: clamp(52px, calc((var(--archive-drawer-height) - 124px) / 2), 78px);
+  width: min(var(--drawer-width), clamp(292px, 41vw, 342px));
+  max-height: var(--archive-drawer-height);
+}
+.mobile-table-active #table-container.mechanical-table.active ~ .table-console .receipt-archive-panel .action-log-close {
+  width: 44px;
+  height: 44px;
+}
 .mobile-table-active .receipt-archive-lobby[data-table-archive][open] {
+  --archive-drawer-height: calc(var(--mobile-viewport-height, 100dvh) - var(--mobile-safe-top) - var(--mobile-safe-bottom));
+  --showcase-ticket-height: clamp(58px, calc((var(--archive-drawer-height) - 112px) / 2), 78px);
   --archive-room: calc(var(--mobile-viewport-width, 100vw) - var(--mobile-safe-left) - var(--mobile-safe-right) - 62px);
   inset: calc(var(--mobile-viewport-top, 0px) + var(--mobile-safe-top))
     calc(var(--mobile-viewport-right, 0px) + var(--mobile-safe-right) + 62px) auto auto;
   width: min(var(--archive-room), clamp(292px, 41vw, 342px));
   height: auto;
   max-width: none;
-  max-height: calc(var(--mobile-viewport-height, 100dvh) - var(--mobile-safe-top) - var(--mobile-safe-bottom));
+  max-height: var(--archive-drawer-height);
   grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
   gap: 2px;
   overflow: hidden;
@@ -100,16 +112,88 @@ html.mobile-table-active body {
   width: 44px;
   height: 44px;
 }
-.mobile-table-active [data-table-archive] #lobbyReceiptArchiveList { overflow-y: auto; overflow-x: hidden; }
-.mobile-table-active [data-table-archive] .receipt-archive-rack-row {
+.mobile-table-active :is([data-table-archive] #lobbyReceiptArchiveList, #tableReceiptArchiveList) {
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+.mobile-table-active :is([data-table-archive], .receipt-archive-panel) .receipt-archive-rack-row {
   grid-template-columns: repeat(2, minmax(0, min(148px, (100% - 8px) / 2)));
   justify-content: center;
   gap: 8px;
   padding-inline: 3px;
 }
-.mobile-table-active [data-table-archive] .receipt-archive-miniature-detailed .mechanical-receipt-serial {
+.mobile-table-active :is([data-table-archive], .receipt-archive-panel) .receipt-archive-miniature-detailed .mechanical-receipt-serial {
   font-size: 10px;
   white-space: nowrap;
+}
+.mobile-table-active :is([data-table-archive], .receipt-archive-panel) .receipt-archive-list:has(> .receipt-archive-showcase-rack) {
+  padding-block: 4px;
+  gap: 4px;
+}
+.mobile-table-active :is([data-table-archive], .receipt-archive-panel) .receipt-archive-showcase-heading {
+  margin-top: 0;
+  padding-block: 2px;
+}
+.mobile-table-active :is([data-table-archive], .receipt-archive-panel) .receipt-archive-showcase-rack { gap: 2px; }
+.mobile-table-active :is([data-table-archive], .receipt-archive-panel) .receipt-archive-showcase-rack .receipt-archive-rack-row {
+  padding-block: 7px 2px;
+}
+.mobile-table-active :is([data-table-archive], .receipt-archive-panel) .receipt-archive-showcase-rack .receipt-archive-ticket-slot {
+  height: var(--showcase-ticket-height);
+  aspect-ratio: auto;
+}
+.mobile-table-active :is([data-table-archive], .receipt-archive-panel) .receipt-archive-showcase-rack .mechanical-receipt-stock {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto 1fr auto;
+  padding: 5px 10px;
+  row-gap: 1px;
+}
+.mobile-table-active :is([data-table-archive], .receipt-archive-panel) .receipt-archive-showcase-rack .mechanical-receipt-heading {
+  flex-wrap: nowrap;
+  align-items: center;
+  padding-bottom: 1px;
+}
+.mobile-table-active :is([data-table-archive], .receipt-archive-panel) .receipt-archive-showcase-rack .mechanical-receipt-serial {
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mobile-table-active :is([data-table-archive], .receipt-archive-panel) .receipt-archive-showcase-rack :is(
+  .mechanical-receipt-heading h2, .mechanical-result-players, .mechanical-receipt-footer
+) { display: none; }
+.mobile-table-active :is([data-table-archive], .receipt-archive-panel) .receipt-archive-showcase-rack .mechanical-result-board {
+  min-height: 0;
+  margin: 0;
+  padding: 0 2px;
+}
+.mobile-table-active :is([data-table-archive], .receipt-archive-panel) .receipt-archive-showcase-rack .mechanical-keepsake-seal-slot {
+  min-height: 0;
+}
+.mobile-table-active :is([data-table-archive], .receipt-archive-panel) .receipt-archive-showcase-rack .mechanical-keepsake-seal {
+  padding-block: 0;
+  transform: none;
+}
+@media (max-height: 300px) {
+  .mobile-table-active #table-container.mechanical-table.active ~ .table-console:has(.receipt-archive-panel.open) {
+    --drawer-width: min(430px, max(0px, calc(var(--mobile-viewport-width, 100vw) - var(--mobile-safe-right) - var(--console-width) - var(--drawer-gap) - var(--drawer-left))));
+  }
+  .mobile-table-active #table-container.mechanical-table.active ~ .table-console .receipt-archive-panel.open {
+    --showcase-ticket-height: clamp(50px, calc(var(--archive-drawer-height) - 84px), 64px);
+    width: var(--drawer-width);
+  }
+  .mobile-table-active .receipt-archive-panel .receipt-archive-showcase-rack {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px;
+  }
+  .mobile-table-active .receipt-archive-panel .receipt-archive-showcase-heading {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
 }
 .mobile-table-active #tableArchiveRarities:not([hidden]) {
   grid-template-columns: repeat(2, minmax(0, 1fr));

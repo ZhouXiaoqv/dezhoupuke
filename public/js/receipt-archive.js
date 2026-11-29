@@ -6,7 +6,6 @@ const ReceiptArchive = (() => {
   const counter = $("receiptArchiveCount");
   const lobbyCounter = $("lobbyReceiptArchiveCount");
   const resumeKey = $("receiptArchiveResume");
-  const tableResume = $("tableArchiveResume");
   const rarities = $("tableArchiveRarities");
   const viewAll = $("tableArchiveViewAll");
   const tableList = $("tableReceiptArchiveList");
@@ -194,10 +193,12 @@ const ReceiptArchive = (() => {
       list.replaceChildren();
       if (visit?.preview) {
         const available = visit.showcase.filter(Boolean);
-        if (available.length) fillRack(list, available, record => drawerTicket(record, {
-          browse: visit.browse, showcased: visit.pinned,
-        }));
-        else list.append(archiveStatus(visit.error ?? (visit.loading ? "正在读取档案…" : "暂无公开票据")));
+        if (available.length) {
+          const rack = document.createElement("div");
+          if (available.length > 2) rack.className = "receipt-archive-showcase-rack";
+          fillRack(rack, available, record => drawerTicket(record, { browse: visit.browse, showcased: visit.pinned }));
+          list.append(rack);
+        } else list.append(archiveStatus(visit.error ?? (visit.loading ? "正在读取档案…" : "暂无公开票据")));
         list.scrollTo({ top: scroll, behavior: "instant" });
         if (focusTarget) focusTicket(focusTarget);
         continue;
@@ -439,28 +440,8 @@ const ReceiptArchive = (() => {
     }
   }
 
-  function openOwnTable() {
-    if (lobby.open) return;
-    if (isMyTurnState()) { toast("轮到你行动，请先操作牌局"); return; }
-    lobby.dataset.tableArchive = "own";
-    $("lobbyReceiptArchiveTitle").textContent = "我的收藏柜";
-    tableResume.hidden = tableResume.disabled;
-    toggle.setAttribute("aria-expanded", "true");
-    toggle.setAttribute("aria-controls", lobby.id);
-    openLobby();
-    load();
-  }
-
-  function closeOwnTable() {
-    if (!lobby.open || lobby.dataset.tableArchive !== "own") return false;
-    if (detail.open) detail.close();
-    lobby.close();
-    return true;
-  }
-
   function setCurrentReceipt(visible) {
-    resumeKey.disabled = tableResume.disabled = !visible;
-    tableResume.hidden = !visible || lobby.dataset.tableArchive !== "own";
+    resumeKey.disabled = !visible;
   }
 
   Net.on("archive:earned", ({ record, code }) => {
@@ -539,15 +520,9 @@ const ReceiptArchive = (() => {
     lobbyMotion = undefined;
     const closedGuest = guest;
     guest = undefined;
-    const ownTable = lobby.dataset.tableArchive === "own";
     delete lobby.dataset.tableArchive;
-    rarities.hidden = viewAll.hidden = tableResume.hidden = true;
+    rarities.hidden = viewAll.hidden = true;
     rarities.replaceChildren();
-    if (ownTable) {
-      toggle.setAttribute("aria-expanded", "false");
-      toggle.setAttribute("aria-controls", drawer.id);
-      if (mobileTable()) toggle.focus({ preventScroll: true });
-    }
     $("lobbyReceiptArchiveTitle").textContent = "纪念小票收藏柜";
     lobbyList.replaceChildren();
     closedGuest?.onClose();
@@ -560,21 +535,12 @@ const ReceiptArchive = (() => {
     detailOrigin = undefined;
   });
   resumeKey.addEventListener("click", () => $("receiptArchiveClose").click());
-  tableResume.addEventListener("click", closeOwnTable);
   viewAll.addEventListener("click", () => guest?.viewAll?.());
-  const releaseTable = () => queueMicrotask(() => {
-    if (lobby.dataset.tableArchive === "own" && isMyTurnState() && closeOwnTable()) {
-      toast("轮到你行动，收藏柜已收起");
-    }
-  });
-  Net.on("game:state", releaseTable);
-  Net.on("game:yourTurn", releaseTable);
   const dialogObserver = new ResizeObserver(entries => entries.forEach(({ target }) => snapDialog(target)));
   dialogs.forEach(dialog => dialogObserver.observe(dialog));
   function resizeDialogs() {
     const viewport = window.visualViewport;
     if (mobileTable() && (viewport?.width ?? innerWidth) < (viewport?.height ?? innerHeight)) {
-      closeOwnTable();
       ReceiptVisitor.close();
     }
     dialogs.forEach(snapDialog);
@@ -587,8 +553,13 @@ const ReceiptArchive = (() => {
       target.getAttribute("data-player-id") !== oldValue)) requestAnimationFrame(fitTableDrawer);
   }).observe($("table"), { subtree: true, attributeFilter: ["data-player-id"], attributeOldValue: true });
 
-  return { decorate, stamp, clear, setCurrentReceipt, renderVisitorShelf, showVisitorCabinet, openOwnTable, closeOwnTable,
+  return { decorate, stamp, clear, setCurrentReceipt, renderVisitorShelf, showVisitorCabinet,
     visitorCabinetOpen: () => !!guest && lobby.open,
     closeVisitorCabinet() { if (guest && lobby.open) lobby.close(); },
-    openTable() { fitTableDrawer(); load(); refresh(); } };
+    openTable() {
+      fitTableDrawer();
+      load();
+      refresh();
+      if (mobileTable()) tableList.scrollTo({ top: 0, behavior: "instant" });
+    } };
 })();

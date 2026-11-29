@@ -11,7 +11,7 @@
   }
 }
 #receiptArchiveToggle, .receipt-archive-panel { display: none; }
-:is(#tableArchiveResume, #tableArchiveRarities, #tableArchiveViewAll)[hidden] { display: none; }
+:is(#tableArchiveRarities, #tableArchiveViewAll)[hidden] { display: none; }
 #table-container.mechanical-table.active ~ .table-console #receiptArchiveToggle {
   position: relative;
   inset: auto;
