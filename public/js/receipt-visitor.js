@@ -11,6 +11,7 @@ const ReceiptVisitor = (() => {
   const types = Object.entries(RECEIPT_THEMES);
   let preview, viewing, samples, serial = 0;
   const visible = () => dialog.open || ReceiptArchive.visitorCabinetOpen();
+  const mobileTable = () => document.documentElement.classList.contains("mobile-table-active");
 
   for (const [id, theme] of types) {
     const lamp = document.createElement("i");
@@ -30,6 +31,7 @@ const ReceiptVisitor = (() => {
   function request(subject, fullList, after = null) {
     if (subject.request) return;
     subject.request = ++serial;
+    subject.requestFull = fullList;
     Net.send("archive:visit", { targetId: subject.id, requestId: subject.request, full: fullList, after });
   }
 
@@ -47,6 +49,7 @@ const ReceiptVisitor = (() => {
     preview = { id, name, code: roomCode, fit, records: new Map(), showcase: [], next: null };
     count.textContent = "…";
     handle.setAttribute("aria-label", "浏览 " + name + " 的档案馆");
+    handle.setAttribute("aria-controls", mobileTable() ? "lobbyReceiptArchivePanel" : drawer.id);
     for (const lamp of lamps.children) lamp.removeAttribute("data-lit");
     renderPreview();
     request(preview, false);
@@ -79,20 +82,24 @@ const ReceiptVisitor = (() => {
       return;
     }
     count.textContent = preview.total + " 份";
-    const labels = [];
-    for (const [id, theme] of types) {
+    for (const [id] of types) {
       const number = preview.counts?.[id] ?? 0;
       lamps.querySelector(`[data-rarity="${id}"]`).toggleAttribute("data-lit", number > 0);
-      const label = document.createElement("span");
-      const value = document.createElement("b");
-      value.textContent = number;
-      label.append(theme.name, value);
-      labels.push(label);
     }
-    stats.replaceChildren(...labels);
+    stats.replaceChildren(...rarityLabels(preview.counts));
     full.disabled = false;
     renderSlots();
     if (!drawer.inert) preview.fit();
+  }
+
+  function rarityLabels(counts) {
+    return types.map(([id, theme]) => {
+      const label = document.createElement("span");
+      const value = document.createElement("b");
+      value.textContent = counts?.[id] ?? 0;
+      label.append(theme.name, value);
+      return label;
+    });
   }
 
   function sequence(subject) {
@@ -103,20 +110,39 @@ const ReceiptVisitor = (() => {
 
   function renderGallery() {
     if (!viewing) return;
-    const { subject } = viewing;
+    const { subject, previewOnly } = viewing;
     ReceiptArchive.showVisitorCabinet({
       name: subject.name,
       total: subject.total,
-      showcase: Array.from({ length: 4 }, (_, index) => subject.pinned ? subject.showcase[index] : null),
+      preview: previewOnly,
+      pinned: subject.pinned,
+      rarityLabels: previewOnly && subject.counts ? rarityLabels(subject.counts) : undefined,
+      showcase: previewOnly || subject.pinned ? subject.showcase : [],
       ordered: [...subject.records.values()],
       loading: !!subject.request,
       error: subject.error,
-      browse: record => showTicket(record, true),
+      browse(record) {
+        if (!subject.loaded) request(subject, true);
+        showTicket(record, !previewOnly);
+      },
+      viewAll() {
+        viewing.previewOnly = false;
+        if (!subject.loaded) request(subject, true);
+        renderGallery();
+      },
       more: subject.next && (() => {
         request(subject, true, subject.next);
         renderGallery();
       }),
-      onClose() { if (viewing?.subject === subject && !dialog.open) viewing = undefined; },
+      onClose() {
+        if (viewing?.subject === subject && !dialog.open) viewing = undefined;
+        if (mobileTable()) {
+          handle.setAttribute("aria-expanded", "false");
+          const origin = preview === subject ? handle : document.querySelector(
+            `#table .seat[data-player-id="${CSS.escape(subject.id)}"] .seat-info`);
+          origin?.focus({ preventScroll: true });
+        }
+      },
     });
   }
 
@@ -161,13 +187,14 @@ const ReceiptVisitor = (() => {
     if (focus >= 0) ([previous, next, close][focus]?.disabled ? close : [previous, next, close][focus])?.focus();
   }
 
-  function open(subject, record) {
-    if (!subject || subject.code !== roomCode || visible()) return;
-    if (isMyTurnState()) { toast("轮到你行动，请先操作牌局"); return; }
-    viewing = { subject, current: record };
-    if (!subject.loaded) request(subject, true);
+  function open(subject, record, previewOnly = false) {
+    if (!subject || subject.code !== roomCode || visible()) return false;
+    if (isMyTurnState()) { toast("轮到你行动，请先操作牌局"); return false; }
+    viewing = { subject, current: record, previewOnly };
+    if (!previewOnly && !subject.loaded) request(subject, true);
     if (record) showTicket(record, false);
     else renderGallery();
+    return true;
   }
 
   function close(message) {
@@ -214,7 +241,8 @@ const ReceiptVisitor = (() => {
       catch { data.error = "档案样票读取失败"; }
       if (roomCode !== subject.code || (subject !== preview && subject !== viewing?.subject)) return;
     }
-    subject.request = undefined;
+    const requestedFull = subject.requestFull;
+    subject.request = subject.requestFull = undefined;
     subject.error = data.error;
     if (!data.error) {
       subject.total = data.total;
@@ -222,14 +250,15 @@ const ReceiptVisitor = (() => {
       subject.counts = data.counts;
       subject.pinned = data.pinned;
       for (const record of data.records) subject.records.set(record.id, record);
-      if (data.records.length || subject.loaded) {
+      if (requestedFull) {
         subject.loaded = true;
         subject.next = data.next;
       }
     }
     if (subject === preview) renderPreview();
     if (!visible() || subject !== viewing?.subject) return;
-    if (ReceiptArchive.visitorCabinetOpen()) renderGallery();
+    if (!requestedFull && !subject.loaded && (!viewing.previewOnly || viewing.current) && !data.error) request(subject, true);
+    if (ReceiptArchive.visitorCabinetOpen() && (!viewing.previewOnly || !requestedFull)) renderGallery();
     if (dialog.open && viewing.current) {
       const entries = sequence(subject);
       const index = entries.findIndex(record => record.id === viewing.advanceAfter);
@@ -240,6 +269,10 @@ const ReceiptVisitor = (() => {
 
   handle.addEventListener("click", () => {
     if (!preview) return;
+    if (mobileTable()) {
+      if (open(preview, undefined, true)) handle.setAttribute("aria-expanded", "true");
+      return;
+    }
     const expand = handle.getAttribute("aria-expanded") !== "true";
     handle.setAttribute("aria-expanded", String(expand));
     drawer.inert = !expand;

@@ -972,8 +972,15 @@
       <header class="receipt-archive-header">
         <h2 id="lobbyReceiptArchiveTitle">纪念小票收藏柜</h2>
         <span class="receipt-archive-count" id="lobbyReceiptArchiveCount">已收录 00 份</span>
+        <button class="action-log-close" type="button" id="tableArchiveResume" aria-label="查看本手结算" title="查看本手结算" hidden disabled>
+          <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.1" aria-hidden="true">
+            <path d="M4 2h8v12l-2-1-2 1-2-1-2 1zM5.5 5h5m-5 2.5h5m-5 2.5h3"/>
+          </svg>
+        </button>
+        <button class="action-log-close" type="button" id="tableArchiveViewAll" aria-label="查看完整收藏柜" title="查看完整收藏柜" hidden>全部</button>
         <button class="action-log-close" type="button" id="lobbyReceiptArchiveClose" aria-label="关闭收藏柜">×</button>
       </header>
+      <div class="receipt-visitor-stats" id="tableArchiveRarities" hidden></div>
       <div class="receipt-archive-list" id="lobbyReceiptArchiveList"></div>
     </dialog>
     <dialog class="receipt-archive-detail" id="receiptArchiveDetail" aria-label="典藏纪念票据"></dialog>

@@ -105,6 +105,7 @@ const TableDrawers = (() => {
   }
 
   function reset() {
+    ReceiptArchive.closeOwnTable();
     animation?.cancel();
     animation = shown = requested = null;
     retracting = false;
@@ -115,6 +116,12 @@ const TableDrawers = (() => {
   for (const drawer of drawers) {
     drawer.toggle.addEventListener("click", () => {
       if (drawer.toggle.hidden) return;
+      if (drawer.panel.id === "receiptArchivePanel" && document.documentElement.classList.contains("mobile-table-active")) {
+        requested = null;
+        reconcile();
+        ReceiptArchive.openOwnTable();
+        return;
+      }
       requested = requested === drawer ? null : drawer;
       reconcile();
     });
