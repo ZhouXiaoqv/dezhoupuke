@@ -561,11 +561,13 @@ function updateLobbyVisibility() {
   const authSection = $("authSection");
   const actionGrid = $("actionGrid");
   const joinBar = $("joinBar");
+  const otherGames = $("lobbyOtherGames");
   if (userArea) userArea.style.display = loggedIn ? "" : "none";
   if (topBar) topBar.style.display = loggedIn ? "" : "none";
   if (authSection) authSection.style.display = loggedIn ? "none" : "";
   if (actionGrid) actionGrid.style.display = loggedIn ? "" : "none";
   if (joinBar) joinBar.style.display = loggedIn ? "flex" : "none";
+  if (otherGames) otherGames.style.display = loggedIn ? "" : "none";
   const testRooms = $("testRoomEntries");
   testRooms.hidden = !canUseTestRooms();
   if (testRooms.hidden) {

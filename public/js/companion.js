@@ -16,9 +16,14 @@
   button.textContent = game.name;
   document.getElementById('lobbyTopBar').append(button);
 
-  button.addEventListener('click', async () => {
+  const coverButton = document.getElementById('lobbyCompanionCover');
+  const buttons = [button, coverButton];
+  document.getElementById('lobbyCompanionName').textContent = game.name;
+  document.getElementById('lobbyOtherGames').hidden = false;
+
+  async function openGame() {
     if (!authToken || button.disabled) return;
-    button.disabled = true;
+    buttons.forEach(entryButton => { entryButton.disabled = true; });
     try {
       const response = await fetch(session, { method: 'POST', headers: { Authorization: `Bearer ${authToken}` } });
       if (!response.ok) throw new Error((await response.json()).error);
@@ -26,9 +31,10 @@
     } catch (error) {
       showError(error.message || '暂时无法打开游戏');
     } finally {
-      button.disabled = false;
+      buttons.forEach(entryButton => { entryButton.disabled = false; });
     }
-  });
+  }
+  buttons.forEach(entryButton => entryButton.addEventListener('click', openGame));
 
   window.addEventListener('lobby:session-cleared', () => {
     fetch(session, { method: 'DELETE', keepalive: true }).catch(() => {});

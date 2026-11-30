@@ -204,6 +204,9 @@
     width: 94vw;
     flex-wrap: wrap;
   }
+  .lobby-other-games {
+    width: 94vw;
+  }
   .join-bar .input-group {
     min-width: 0;
   }

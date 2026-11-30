@@ -62,6 +62,7 @@ User data stored in `data/users.json`, including account profile, stats, achieve
 - Mechanical table cards using the default card-back ID render the original warm diagonal stripes. The style is scoped to actual cards in the mechanical table and preserves equipped skins and the shared default ID.
 - Room hosts can send `room:addBot` between hands. Bots occupy normal seats, check or call through the server engine, and have no account or socket. The solo-room browser regression checks two consecutive hands.
 - Server sends Chinese-language error messages to clients
+- When the companion game is configured, the signed-in lobby shows its cover under 其他游戏 below the room code. The cover and top shortcut share the same session handoff in `companion.js`.
 - The Create Room page lists LAYOUT and MECH-LAB together above public rooms for the signed-in `jujku` player. LAYOUT includes local raise and all-in previews using the live feedback renderer.
 - `mechanical-lab.js` opens the mechanical sandbox only for the signed-in `jujku` player. Its game, room and archive traffic stays in the local session. No server endpoint grants a test balance or bypasses live cooldowns. Fixture snapshots feed the normal renderer and arm queue. Shake, spray and gift jobs are available only in the sandbox. Its receipt archive uses a separate browser storage key. Lab receipt IDs use random bytes available on local HTTP origins.
 - Live action logs drive tableEffects.js and sound cues. Ordinary raises use raiseBy >= 500. All-in actions take precedence regardless of amount.

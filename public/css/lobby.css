@@ -166,6 +166,56 @@
   padding: 10px 14px;
 }
 
+.lobby-other-games {
+  flex: none;
+  width: min(620px, 92vw);
+  margin-top: 12px;
+}
+.lobby-other-games h2 {
+  margin-bottom: 12px;
+  color: var(--white);
+  font-size: 15px;
+  letter-spacing: 1px;
+}
+.lobby-game-cover {
+  display: grid;
+  width: min(100%, 196px);
+  overflow: hidden;
+  border: 1px solid #30281a;
+  border-radius: 12px;
+  background: #151310;
+  color: var(--white);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+.lobby-game-cover img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.lobby-game-cover-caption {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 11px 13px;
+  font-size: 14px;
+  font-weight: 700;
+}
+.lobby-game-cover-caption > [aria-hidden] {
+  color: var(--gold);
+}
+.lobby-game-cover:hover,
+.lobby-game-cover:focus-visible {
+  border-color: var(--gold-dim);
+  box-shadow: 0 5px 20px rgba(0, 0, 0, 0.45);
+}
+.lobby-game-cover:disabled {
+  cursor: wait;
+}
+
 /* Settings panel (collapsible) */
 .settings-trigger {
   display: flex;
@@ -730,4 +780,7 @@
   margin-top: 6px;
   min-height: 16px;
   text-align: center;
+}
+#lobbyError:empty {
+  display: none;
 }
