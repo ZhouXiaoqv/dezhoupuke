@@ -20,21 +20,13 @@
     const session = new URL('_session', entry);
     sessions.push(session);
 
-    const shortcut = document.createElement('button');
-    shortcut.type = 'button';
-    shortcut.className = 'lobby-top-btn';
-    shortcut.textContent = game.name;
-    document.getElementById('lobbyTopBar').append(shortcut);
-
     const cover = template.content.firstElementChild.cloneNode(true);
     cover.querySelector('img').src = image;
     cover.querySelector('.lobby-game-cover-caption > span').textContent = game.name;
     gallery.append(cover);
-    const buttons = [shortcut, cover];
-
-    async function openGame() {
-      if (!authToken || shortcut.disabled) return;
-      buttons.forEach(button => { button.disabled = true; });
+    cover.addEventListener('click', async () => {
+      if (!authToken || cover.disabled) return;
+      cover.disabled = true;
       try {
         const response = await fetch(session, { method: 'POST', headers: { Authorization: `Bearer ${authToken}` } });
         if (!response.ok) throw new Error((await response.json()).error);
@@ -42,11 +34,9 @@
       } catch (error) {
         showError(error.message || '暂时无法打开游戏');
       } finally {
-        buttons.forEach(button => { button.disabled = false; });
+        cover.disabled = false;
       }
-    }
-
-    buttons.forEach(button => button.addEventListener('click', openGame));
+    });
   }
 
   document.getElementById('lobbyOtherGames').hidden = sessions.length === 0;
