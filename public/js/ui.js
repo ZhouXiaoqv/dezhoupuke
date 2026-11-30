@@ -624,10 +624,6 @@ const registerMode = fetch('/api/registration', { cache: 'no-store' })
     return mode;
   }).catch(() => null);
 
-if (new URLSearchParams(location.search).get('register') === '1') {
-  document.querySelector('.auth-tab[data-tab="register"]').click();
-}
-
 const registrationMailButton = $('regSendCode');
 const registrationMailStatus = $('regCodeStatus');
 let registrationMailTimer;

@@ -146,7 +146,8 @@ if ($("checkinOverlay")) {
   if (guestTab) guestTab.remove();
   const guestForm = $("guestForm");
   if (guestForm) guestForm.remove();
-  activateAuthTab("login");
+  const initialAuthTab = new URLSearchParams(location.search).get("register") === "1" ? "register" : "login";
+  activateAuthTab(initialAuthTab);
   updateLobbyVisibility();
 
   Net.on("user:loggedIn", (d) => {
