@@ -17,7 +17,7 @@ npm start
 
 多个浏览器标签页/设备打开同一地址即可联机。
 
-外接桌游统一通过房间号下方「其他游戏」的封面进入。顶部工具栏保留给大厅功能。奥丁沿用 `COMPANION_*` 配置。`PORCELAIN_UPSTREAM=http://127.0.0.1:3082` 启用独立的 `/porcelain/` 工坊大厅。大厅可从 `PORCELAIN_BRIDGE_KEY_FILE` 指定的私有文件读取密钥，或直接使用 `PORCELAIN_BRIDGE_KEY`，值须与御瓷工坊服务的 `PORCELAIN_BRIDGE_KEY` 一致。奥丁封面来自 [Feuerland Spiele 官方游戏页面](https://www.feuerland-spiele.de/spiele/ein-fest-fuer-odin/)。
+外接桌游统一通过房间号下方「其他游戏」的封面进入。封面等比铺满图片区，超出部分沿边裁切。顶部工具栏保留给大厅功能。奥丁沿用 `COMPANION_*` 配置。`PORCELAIN_UPSTREAM=http://127.0.0.1:3082` 启用独立的 `/porcelain/` 工坊大厅。大厅可从 `PORCELAIN_BRIDGE_KEY_FILE` 指定的私有文件读取密钥，或直接使用 `PORCELAIN_BRIDGE_KEY`，值须与御瓷工坊服务的 `PORCELAIN_BRIDGE_KEY` 一致。奥丁封面来自 [Feuerland Spiele 官方游戏页面](https://www.feuerland-spiele.de/spiele/ein-fest-fuer-odin/)。
 
 ### 用 QQ 邮箱发送注册验证码
 
