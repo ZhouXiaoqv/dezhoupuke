@@ -216,13 +216,13 @@
 
       <section class="lobby-other-games" id="lobbyOtherGames" aria-labelledby="lobbyOtherGamesTitle" hidden>
         <h2 id="lobbyOtherGamesTitle">其他游戏</h2>
-        <button class="lobby-game-cover" id="lobbyCompanionCover" type="button">
-          <img src="assets/odin-cover.jpg" alt="" width="480" height="672" loading="lazy" decoding="async" />
-          <span class="lobby-game-cover-caption">
-            <span id="lobbyCompanionName">奥丁的盛宴</span>
-            <span aria-hidden="true">→</span>
-          </span>
-        </button>
+        <div class="lobby-game-gallery" id="lobbyGameGallery"></div>
+        <template id="lobbyGameTemplate">
+          <button class="lobby-game-cover" type="button">
+            <img alt="" loading="lazy" decoding="async" />
+            <span class="lobby-game-cover-caption"><span></span><span aria-hidden="true">→</span></span>
+          </button>
+        </template>
       </section>
     </div>
 

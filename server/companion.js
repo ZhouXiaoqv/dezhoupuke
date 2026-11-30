@@ -1,5 +1,6 @@
 const http = require('node:http');
 const { createHmac, randomBytes } = require('node:crypto');
+const { readFileSync } = require('node:fs');
 const { requestOrigin } = require('./requestOrigin');
 
 const sessionAge = 12 * 60 * 60;
@@ -10,6 +11,36 @@ function json(res, status, data, headers) {
 }
 
 function createCompanion(readIdentity, env = process.env) {
+  const odin = createGameProxy(readIdentity, env, '/assets/odin-cover.jpg');
+  const porcelainKey = env.PORCELAIN_UPSTREAM && env.PORCELAIN_BRIDGE_KEY_FILE
+    ? readFileSync(env.PORCELAIN_BRIDGE_KEY_FILE, 'utf8').trim()
+    : env.PORCELAIN_BRIDGE_KEY;
+  const porcelain = createGameProxy(readIdentity, {
+    ...env,
+    COMPANION_UPSTREAM: env.PORCELAIN_UPSTREAM,
+    COMPANION_PATH: '/porcelain',
+    COMPANION_NAME: '御瓷工坊',
+    COMPANION_KEY: porcelainKey,
+  }, '/assets/porcelain-cover.webp', 'porcelain_session');
+  const games = [odin, porcelain].filter(Boolean);
+  if (!games.length) return null;
+  if (odin && porcelain && odin.entry.path === porcelain.entry.path) throw new Error('Duplicate companion game path');
+
+  return (req, res) => {
+    if (req.method === 'GET' && req.url?.split('?')[0] === '/api/companions') {
+      json(res, 200, { games: games.map(game => game.entry) });
+      return true;
+    }
+    if (odin && req.method === 'GET' && req.url?.split('?')[0] === '/api/companion') {
+      const { name, path } = odin.entry;
+      json(res, 200, { name, path });
+      return true;
+    }
+    return games.some(game => game.handle(req, res));
+  };
+}
+
+function createGameProxy(readIdentity, env, cover, cookieName = 'companion_session') {
   if (!env.COMPANION_UPSTREAM) return null;
   const upstream = new URL(env.COMPANION_UPSTREAM);
   const mount = env.COMPANION_PATH;
@@ -24,7 +55,6 @@ function createCompanion(readIdentity, env = process.env) {
   const secret = Buffer.from(key, 'hex');
   const sessions = new Map();
   const sessionPath = `${mount}/_session`;
-  const cookieName = 'companion_session';
 
   function currentSession(req) {
     const id = req.headers.cookie?.split(';').map(entry => entry.trim()).find(entry => entry.startsWith(`${cookieName}=`))?.slice(cookieName.length + 1);
@@ -38,15 +68,11 @@ function createCompanion(readIdentity, env = process.env) {
     return { id, identity };
   }
 
-  return function handleCompanion(req, res) {
+  function handle(req, res) {
     let url;
     try { url = new URL(req.url, 'http://localhost'); }
     catch { json(res, 400, { error: '请求地址无效' }); return true; }
     const path = url.pathname;
-    if (path === '/api/companion' && req.method === 'GET') {
-      json(res, 200, { name, path: `${mount}/` });
-      return true;
-    }
     if (path !== mount && !path.startsWith(`${mount}/`)) return false;
     if (path === mount) {
       res.writeHead(308, { Location: `${mount}/${url.search}`, 'Cache-Control': 'no-store' });
@@ -115,7 +141,9 @@ function createCompanion(readIdentity, env = process.env) {
     });
     req.pipe(proxy);
     return true;
-  };
+  }
+
+  return { handle, entry: { name, path: `${mount}/`, cover } };
 }
 
 module.exports = { createCompanion };

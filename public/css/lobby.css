@@ -177,6 +177,12 @@
   font-size: 15px;
   letter-spacing: 1px;
 }
+.lobby-game-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 196px));
+  gap: 12px;
+}
+
 .lobby-game-cover {
   display: grid;
   width: min(100%, 196px);
@@ -193,7 +199,9 @@
 .lobby-game-cover img {
   display: block;
   width: 100%;
-  height: auto;
+  aspect-ratio: 5 / 7;
+  object-fit: contain;
+  background: #151310;
 }
 .lobby-game-cover-caption {
   display: flex;

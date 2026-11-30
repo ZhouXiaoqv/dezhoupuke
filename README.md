@@ -17,7 +17,7 @@ npm start
 
 多个浏览器标签页/设备打开同一地址即可联机。
 
-启用《奥丁的盛宴》接入后，登录大厅即可在房间号下方的「其他游戏」点击封面进入。封面来自 [Feuerland Spiele 官方游戏页面](https://www.feuerland-spiele.de/spiele/ein-fest-fuer-odin/)。
+启用外接桌游后，登录大厅即可在房间号下方的「其他游戏」点击封面进入。奥丁沿用 `COMPANION_*` 配置。`PORCELAIN_UPSTREAM=http://127.0.0.1:3082` 启用独立的 `/porcelain/` 工坊大厅。大厅可从 `PORCELAIN_BRIDGE_KEY_FILE` 指定的私有文件读取密钥，或直接使用 `PORCELAIN_BRIDGE_KEY`，值须与御瓷工坊服务的 `PORCELAIN_BRIDGE_KEY` 一致。奥丁封面来自 [Feuerland Spiele 官方游戏页面](https://www.feuerland-spiele.de/spiele/ein-fest-fuer-odin/)。
 
 ### 用 QQ 邮箱发送注册验证码
 
@@ -278,6 +278,8 @@ docker compose up -d --build
 ```
 
 ### 自动部署
+
+本项目的自动部署只更新主牌桌 `poker-online`。4000 端口牌桌独立维护。
 
 ```bash
 # 单次检查更新并部署

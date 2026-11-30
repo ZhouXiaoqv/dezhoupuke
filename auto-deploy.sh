@@ -12,7 +12,7 @@
 PROJECT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REMOTE="origin"
 BRANCH="main"
-PM2_PROCESSES="poker-online poker-online-4000"
+PM2_PROCESSES="poker-online"
 LOG_FILE="$PROJECT_DIR/deploy.log"
 CHECK_INTERVAL=60
 
