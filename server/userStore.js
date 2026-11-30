@@ -649,6 +649,13 @@ class UserStore {
   }
 
   // ===== Token Validation =====
+  sessionIdentity(token) {
+    const username = this.tokens.get(token);
+    const user = this.users.get(username);
+    if (!user || user.disabled || user.sessionToken !== token) return null;
+    return { id: `lobby-${Buffer.from(user.username).toString('base64url')}`, name: user.username };
+  }
+
   validateToken(token) {
     if (!token) return null;
     const username = this.tokens.get(token);

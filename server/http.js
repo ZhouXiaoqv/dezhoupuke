@@ -21,7 +21,9 @@ const MIME_TYPES = {
   '.glb': 'model/gltf-binary',
 };
 
+let companion = null;
 const httpServer = http.createServer((req, res) => {
+  if (companion?.(req, res)) return;
   let url = req.url.split('?')[0];
   if (url === '/') url = '/index.html';
 
@@ -53,4 +55,8 @@ const httpServer = http.createServer((req, res) => {
   });
 });
 
-module.exports = { httpServer, STATIC_DIR };
+function mountCompanion(handler) {
+  companion = handler;
+}
+
+module.exports = { httpServer, STATIC_DIR, mountCompanion };

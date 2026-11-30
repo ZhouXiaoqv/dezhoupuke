@@ -5,7 +5,8 @@
 
 const path = require('path');
 const logger = require('./logger');
-const { httpServer } = require('./http');
+const { httpServer, mountCompanion } = require('./http');
+const { createCompanion } = require('./companion');
 const { WebSocketManager } = require('./ws');
 const { RoomRegistry } = require('./room');
 const { UserStore } = require('./userStore');
@@ -25,6 +26,7 @@ const PORT = process.env.PORT || 3000;
 
 // === Shared state ===
 const userStore = new UserStore();
+mountCompanion(createCompanion(token => userStore.sessionIdentity(token)));
 const catalogStore = new CatalogStore();
 userStore.setCatalogStore(catalogStore);
 const stats = new StatsTracker(userStore);

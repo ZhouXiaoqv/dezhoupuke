@@ -56,6 +56,7 @@ if ($("checkinOverlay")) {
   }
 
   function clearAuthSession() {
+    window.dispatchEvent(new Event('lobby:session-cleared'));
     ReceiptArchive.clear();
     authToken = null;
     userProfile = null;
