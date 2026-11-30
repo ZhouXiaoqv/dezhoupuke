@@ -568,6 +568,7 @@ function updateLobbyVisibility() {
   if (actionGrid) actionGrid.style.display = loggedIn ? "" : "none";
   if (joinBar) joinBar.style.display = loggedIn ? "flex" : "none";
   if (otherGames) otherGames.style.display = loggedIn ? "" : "none";
+  $('emailBinding').hidden = !(loggedIn && registrationOrigin && userProfile.role === 'player' && userProfile.hasEmail === false);
   const testRooms = $("testRoomEntries");
   testRooms.hidden = !canUseTestRooms();
   if (testRooms.hidden) {
@@ -577,19 +578,13 @@ function updateLobbyVisibility() {
 }
 
 // Auth tabs
+function activateAuthTab(tabName) {
+  document.querySelectorAll('.auth-tab').forEach(tab => tab.classList.toggle('active', tab.dataset.tab === tabName));
+  document.querySelectorAll('.auth-form').forEach(form => form.classList.toggle('active', form.id === `${tabName}Form`));
+}
+
 document.querySelectorAll(".auth-tab").forEach((tab) => {
-  tab.addEventListener("click", () => {
-    document
-      .querySelectorAll(".auth-tab")
-      .forEach((t) => t.classList.remove("active"));
-    document
-      .querySelectorAll(".auth-form")
-      .forEach((f) => f.classList.remove("active"));
-    tab.classList.add("active");
-    const formId = tab.dataset.tab + "Form";
-    const form = $(formId);
-    if (form) form.classList.add("active");
-  });
+  tab.addEventListener('click', () => activateAuthTab(tab.dataset.tab));
 });
 
 // Login handler
@@ -608,48 +603,168 @@ $("loginBtn").addEventListener("click", async () => {
   }
 });
 
+let registrationOrigin;
 const registerMode = fetch('/api/registration', { cache: 'no-store' })
   .then(async response => {
     if (!response.ok) throw new Error('无法读取注册方式');
-    const { mode, origin } = await response.json();
-    if (mode === 'email' && origin !== location.origin) {
+    const { mode, origin, retryAfterMs } = await response.json();
+    if (mode === 'email') {
       const registrationUrl = new URL('/?register=1', origin);
-      if (registrationUrl.protocol !== 'https:') throw new Error('注册链接无效');
-      $('registrationSecureLink').href = registrationUrl.href;
-      $('registrationFields').hidden = true;
-      $('registrationUpgrade').hidden = false;
-      return null;
+      if (registrationUrl.origin !== location.origin && registrationUrl.protocol !== 'https:') throw new Error('注册链接无效');
+      registrationOrigin = registrationUrl.origin;
+      $('showPasswordRecovery').hidden = false;
+      updateLobbyVisibility();
+      if (registrationOrigin !== location.origin) {
+        $('registrationSecureLink').href = registrationUrl.href;
+        $('registrationFields').hidden = true;
+        $('registrationUpgrade').hidden = false;
+        return null;
+      }
+      if (new URLSearchParams(location.search).get('recover') === '1') activateAuthTab('recover');
     }
     $('registrationEmail').hidden = mode !== 'email';
+    updateRegistrationCooldown(retryAfterMs);
     return mode;
   }).catch(() => null);
 
-const registrationMailButton = $('regSendCode');
-const registrationMailStatus = $('regCodeStatus');
-let registrationMailTimer;
-function setRegistrationMailStatus(message, disabled = false) {
-  clearTimeout(registrationMailTimer);
-  registrationMailButton.disabled = disabled;
-  registrationMailStatus.textContent = message;
-}
-registrationMailButton.addEventListener('click', async () => {
-  const input = $('regEmail');
-  if (!input.value.trim() || !input.validity.valid) return showError('请输入有效的邮箱地址');
-  setRegistrationMailStatus('正在发送…', true);
-  try {
-    if (!Net.connected) await Net.connect(getWsUrl());
-    Net.send('user:requestRegistrationCode', { email: input.value.trim() });
-    registrationMailTimer = setTimeout(() => setRegistrationMailStatus('暂未收到服务器响应，请稍后重试。'), 30_000);
-  } catch {
-    setRegistrationMailStatus('无法连接到服务器');
+const emailCodeFlows = [
+  { prefix: 'reg', request: 'requestRegistrationCode', result: 'registrationCodeResult' },
+  { prefix: 'bind', request: 'requestEmailBindingCode', result: 'emailBindingCodeResult' },
+  { prefix: 'recover', request: 'requestRecoveryCode', result: 'recoveryCodeResult' },
+];
+let emailReplyTimer;
+let emailCountdownTimer;
+let emailResendAt = 0;
+let pendingEmailCode;
+
+function renderEmailCodeButtons() {
+  clearTimeout(emailCountdownTimer);
+  const remaining = emailResendAt - performance.now();
+  const seconds = Math.max(0, Math.ceil(remaining / 1000));
+  for (const { prefix } of emailCodeFlows) {
+    const button = $(`${prefix}SendCode`);
+    button.disabled = Boolean(pendingEmailCode) || seconds > 0;
+    button.textContent = pendingEmailCode === prefix ? '正在发送…'
+      : seconds ? `${seconds} 秒后重发` : '发送验证码';
   }
+  if (seconds) {
+    emailCountdownTimer = setTimeout(renderEmailCodeButtons, remaining - (seconds - 1) * 1000);
+  }
+}
+
+function updateRegistrationCooldown(retryAfterMs) {
+  if (Number.isFinite(retryAfterMs) && retryAfterMs > 0) {
+    emailResendAt = Math.max(emailResendAt, performance.now() + retryAfterMs);
+  }
+  renderEmailCodeButtons();
+}
+
+function finishEmailCode(prefix, message, retryAfterMs) {
+  if (pendingEmailCode === prefix) {
+    clearTimeout(emailReplyTimer);
+    pendingEmailCode = null;
+  }
+  $(`${prefix}CodeStatus`).textContent = message;
+  updateRegistrationCooldown(retryAfterMs);
+}
+
+for (const { prefix, request, result } of emailCodeFlows) {
+  const status = $(`${prefix}CodeStatus`);
+  $(`${prefix}SendCode`).addEventListener('click', async () => {
+    const input = $(`${prefix}Email`);
+    if (!input.value.trim() || !input.validity.valid) {
+      status.textContent = '请输入有效的邮箱地址';
+      input.focus();
+      return;
+    }
+    const data = { email: input.value.trim() };
+    if (prefix === 'bind') {
+      data.password = $('bindPassword').value;
+      if (!data.password) return $('bindPassword').reportValidity();
+    }
+    pendingEmailCode = prefix;
+    status.textContent = '';
+    renderEmailCodeButtons();
+    try {
+      if (!Net.connected) await Net.connect(getWsUrl());
+      Net.send(`user:${request}`, data);
+      emailReplyTimer = setTimeout(() => finishEmailCode(prefix, '暂未收到服务器响应，请稍后重试。'), 30_000);
+    } catch {
+      finishEmailCode(prefix, '无法连接到服务器');
+    }
+  });
+  Net.on(`user:${result}`, ({ sent, message, retryAfterMs }) => {
+    const sentMessage = prefix === 'recover' ? '如果这个邮箱已绑定账号，验证码将发送到该邮箱，10 分钟内有效。'
+      : '验证码已发送，10 分钟内有效。也可查看垃圾邮件。';
+    finishEmailCode(prefix, sent ? sentMessage : message, retryAfterMs ?? (sent ? 60_000 : 0));
+  });
+}
+
+$('showPasswordRecovery').addEventListener('click', () => {
+  if (registrationOrigin !== location.origin) return location.assign(new URL('/?recover=1', registrationOrigin));
+  activateAuthTab('recover');
+  $('recoverEmail').focus();
+});
+$('backToLogin').addEventListener('click', () => activateAuthTab('login'));
+
+function setEmailBindingOpen(open) {
+  $('emailBindingForm').hidden = !open;
+  $('showEmailBinding').setAttribute('aria-expanded', String(open));
+  if (open) $('bindEmail').focus();
+}
+
+$('showEmailBinding').addEventListener('click', () => {
+  if (registrationOrigin !== location.origin) return location.assign(registrationOrigin);
+  setEmailBindingOpen($('emailBindingForm').hidden);
 });
 
-Net.on('user:registrationCodeResult', ({ sent, message }) => {
-  if (!sent) return setRegistrationMailStatus(message);
-  const status = '验证码已发送，10 分钟内有效。也可查看垃圾邮件。';
-  setRegistrationMailStatus(status, true);
-  registrationMailTimer = setTimeout(() => setRegistrationMailStatus(status), 60_000);
+window.addEventListener('lobby:session-cleared', () => {
+  $('emailBindingForm').reset();
+  $('bindCodeStatus').textContent = '';
+  setEmailBindingOpen(false);
+});
+
+for (const [prefix, formId, request] of [
+  ['recover', 'recoverForm', 'resetPassword'], ['bind', 'emailBindingForm', 'bindEmail'],
+]) {
+  $(formId).addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const data = {
+      email: $(`${prefix}Email`).value.trim(),
+      code: $(`${prefix}Code`).value.trim(),
+      password: $(`${prefix}Password`).value,
+    };
+    const status = $(`${prefix}CodeStatus`);
+    try {
+      if (!Net.connected) await Net.connect(getWsUrl());
+      status.textContent = '';
+      Net.send(`user:${request}`, data);
+    } catch {
+      status.textContent = '无法连接到服务器';
+    }
+  });
+}
+
+Net.on('user:passwordResetResult', ({ username, message }) => {
+  if (!username) return $('recoverCodeStatus').textContent = message;
+  $('recoverForm').reset();
+  $('recoverCodeStatus').textContent = '';
+  $('loginUser').value = username;
+  $('loginPass').value = '';
+  activateAuthTab('login');
+  $('loginPass').focus();
+  toast('密码已重设，请使用新密码登录');
+});
+
+Net.on('user:emailBindingResult', ({ profile, message }) => {
+  if (!profile) return $('bindCodeStatus').textContent = message;
+  if (profile.username !== userProfile?.username) return;
+  userProfile = profile;
+  $('emailBindingForm').reset();
+  $('bindCodeStatus').textContent = '';
+  setEmailBindingOpen(false);
+  updateUserArea();
+  toast('邮箱已绑定');
 });
 
 // Register handler

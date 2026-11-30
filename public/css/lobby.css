@@ -680,6 +680,78 @@
   padding: 8px;
   font-size: 12px;
 }
+.auth-section .registration-send {
+  min-width: 132px;
+  min-height: 44px;
+  padding: 8px 14px;
+  border: 1px solid #f1c968;
+  background: #e5b64b;
+  color: #211907;
+  font-size: 14px;
+  box-shadow: 0 2px 0 #8d6723;
+}
+.registration-send:hover:not(:disabled) {
+  background: #f5cb6a;
+}
+.registration-send:focus-visible {
+  outline: 2px solid #ffe0a0;
+  outline-offset: 3px;
+}
+.registration-send:disabled {
+  border-color: #816329;
+  background: #342a17;
+  color: #f1d599;
+  box-shadow: none;
+  transform: none;
+  cursor: default;
+}
+.email-code-status:not(:empty) {
+  margin: 8px 0 10px;
+  color: #d6c9ae;
+  font-size: 13px;
+}
+#registrationEmail {
+  margin-bottom: 12px;
+}
+.auth-section :is(.email-form-title, .email-binding-heading h2) {
+  margin: 0 0 6px;
+  color: #f1d599;
+  font-size: 15px;
+}
+.auth-section :is(#recoverForm, #emailBindingForm) label {
+  color: #b9ab93;
+  font-size: 12px;
+}
+.auth-text-button {
+  min-height: 44px;
+  border: 0;
+  background: none;
+  color: #e5c477;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.email-binding {
+  border-color: #695123;
+  background: #211b11;
+}
+.email-binding-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+.email-binding-heading p {
+  margin: 0;
+  color: #d6c9ae;
+  font-size: 13px;
+}
+.email-binding-heading .btn {
+  min-height: 44px;
+}
+#emailBindingForm {
+  margin-top: 14px;
+}
 
 /* Legacy support (keep existing elements working) */
 .lobby-box {

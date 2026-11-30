@@ -30,7 +30,7 @@ const PORT = process.env.PORT || 3000;
 const userStore = new UserStore();
 const registrationConfig = emailRegistrationConfig(process.env);
 const emailRegistration = createEmailRegistration(registrationConfig);
-setRegistrationMode(registrationConfig);
+setRegistrationMode(registrationConfig, emailRegistration?.remainingCooldown);
 mountCompanion(createCompanion(token => userStore.sessionIdentity(token)));
 const catalogStore = new CatalogStore();
 userStore.setCatalogStore(catalogStore);
@@ -146,6 +146,7 @@ wsManager.wss.on('connection', (ws, request) => {
 
   // Message dispatch
   ws.on('message', (raw) => {
+    if (ws.readyState !== 1) return;
     let msg;
     try {
       msg = JSON.parse(raw.toString());
@@ -166,6 +167,8 @@ wsManager.wss.on('connection', (ws, request) => {
   // Connection close
   ws.on('close', () => {
     if (!ws._playerId) return;
+    const currentSocket = wsManager.playerSockets.get(ws._playerId);
+    if (currentSocket && currentSocket !== ws) return;
     wsManager.playerSockets.delete(ws._playerId);
     if (!ws._currentRoom) return;
     if (!ws.isSpectator) ws._currentRoom.skipReceiptView(ws._playerId, ws);

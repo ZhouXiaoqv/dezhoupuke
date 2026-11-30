@@ -32,7 +32,7 @@ POKER_SMTP_USER=发件QQ邮箱@qq.com
 POKER_SMTP_PASSWORD=QQ邮箱生成的SMTP授权码
 ```
 
-发件地址默认与 SMTP 登录邮箱相同。可设置 `POKER_REGISTRATION_EMAILS` 为逗号分隔的好友邮箱名单，将新账号注册限于这些邮箱。原有账号继续用用户名和密码登录。新账号验证邮箱后也用用户名和密码登录，账号可同时进入大厅内的扑克和奥丁。
+发件地址默认与 SMTP 登录邮箱相同。可设置 `POKER_REGISTRATION_EMAILS` 为逗号分隔的好友邮箱名单，将新账号注册限于这些邮箱。注册、绑定和找回密码共用每来源 IP 60 秒的发信间隔，刷新页面可看到剩余时间。同一邮箱只允许绑定一个账号，邮箱地址不区分大小写。原有账号继续用用户名和密码登录，未绑定邮箱的玩家可通过主页提示输入当前密码和邮箱验证码完成绑定。登录页「忘记密码？」使用已绑定的邮箱重设密码，并使原来的登录失效。账号可同时进入大厅内的扑克和奥丁。
 
 在 PM2 上可令 `POKER_REGISTRATION_CONFIG_FILE` 指向服务账号专用的私有 JSON 文件，文件以相同的环境变量名为键保存注册配置。文件设置优先于进程环境，PM2 只需保存文件路径。HTTPS 由本机回环反向代理终止的部署可设置 `POKER_TRUST_LOCAL_PROXY=1`，代理需覆盖 `X-Forwarded-Proto` 和 `X-Real-IP` 请求头。旧 HTTP 大厅的注册页会给出 HTTPS 注册链接，已有账号可以继续从旧入口登录。
 
@@ -157,6 +157,10 @@ dezhoupuke/
 |---------|------|------|
 | `user:requestRegistrationCode` | `{ email }` | 请求发送注册验证码（邮箱模式） |
 | `user:register` | `{ username, password, email?, code? }` | 注册。邮箱模式要求邮箱和验证码 |
+| `user:requestEmailBindingCode` | `{ email, password }` | 已登录的玩家请求绑定验证码 |
+| `user:bindEmail` | `{ email, password, code }` | 使用当前密码和验证码绑定邮箱 |
+| `user:requestRecoveryCode` | `{ email }` | 请求密码重设验证码 |
+| `user:resetPassword` | `{ email, code, password }` | 验证后替换原密码并注销旧会话 |
 | `user:login` | `{ username, password }` | 登录 |
 | `user:tokenLogin` | `{ token }` | Token 登录 |
 | `user:profile` | - | 获取个人资料 |
@@ -188,8 +192,11 @@ dezhoupuke/
 | 消息类型 | 说明 |
 |---------|------|
 | `user:loggedIn.dailyCheckIn` | Optional daily check-in reward payload on the first account login of each day |
-| `user:registrationCodeResult` | 验证码发送结果 |
+| `user:registrationCodeResult` | 验证码发送结果，含可选的剩余冷却毫秒数 `retryAfterMs` |
 | `user:registered` | 注册成功 |
+| `user:emailBindingCodeResult`、`user:recoveryCodeResult` | 发信请求结果和可选的 `retryAfterMs` |
+| `user:emailBindingResult` | 绑定成功返回 `profile`，否则返回 `message` |
+| `user:passwordResetResult` | 重设成功返回 `username`，否则返回 `message` |
 | `user:loggedIn` | 登录成功 |
 | `user:profile` | 个人资料 |
 | `user:avatarUpdated` | 头像已更新 |

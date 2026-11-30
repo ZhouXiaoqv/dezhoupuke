@@ -42,19 +42,6 @@ if ($("checkinOverlay")) {
 })();
 
 (() => {
-  function activateAuthTab(tabName) {
-    document
-      .querySelectorAll(".auth-tab")
-      .forEach((t) =>
-        t.classList.toggle("active", t.dataset.tab === tabName),
-      );
-    document
-      .querySelectorAll(".auth-form")
-      .forEach((f) =>
-        f.classList.toggle("active", f.id === tabName + "Form"),
-      );
-  }
-
   function clearAuthSession() {
     window.dispatchEvent(new Event('lobby:session-cleared'));
     ReceiptArchive.clear();

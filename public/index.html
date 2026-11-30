@@ -52,6 +52,32 @@
 
       <!-- User area (login/register/guest) -->
       <div id="userArea"></div>
+      <section class="auth-section email-binding" id="emailBinding" hidden aria-labelledby="emailBindingTitle">
+        <div class="email-binding-heading">
+          <div>
+            <h2 id="emailBindingTitle">请尽快绑定邮箱</h2>
+            <p>绑定后可用邮箱验证码找回密码。</p>
+          </div>
+          <button type="button" class="btn btn-gold" id="showEmailBinding" aria-expanded="false" aria-controls="emailBindingForm">绑定邮箱</button>
+        </div>
+        <form id="emailBindingForm" hidden>
+          <div class="input-group">
+            <label for="bindEmail">邮箱</label>
+            <input type="email" id="bindEmail" autocomplete="email" maxlength="254" required />
+          </div>
+          <div class="input-group">
+            <label for="bindPassword">当前密码</label>
+            <input type="password" id="bindPassword" autocomplete="current-password" required />
+          </div>
+          <div class="input-group">
+            <label for="bindCode">邮箱验证码</label>
+            <input type="text" id="bindCode" autocomplete="one-time-code" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" required />
+          </div>
+          <button type="button" class="btn registration-send" id="bindSendCode">发送验证码</button>
+          <p class="email-code-status" id="bindCodeStatus" role="status"></p>
+          <div class="btn-row"><button type="submit" class="btn btn-gold">确认绑定</button></div>
+        </form>
+      </section>
 
       <!-- Auth section -->
       <div class="auth-section" id="authSection">
@@ -81,7 +107,27 @@
           <div class="btn-row">
             <button class="btn btn-gold" id="loginBtn">登录</button>
           </div>
+          <button type="button" class="auth-text-button" id="showPasswordRecovery" hidden>忘记密码？</button>
         </div>
+        <form class="auth-form" id="recoverForm">
+          <h2 class="email-form-title">通过邮箱找回密码</h2>
+          <div class="input-group">
+            <label for="recoverEmail">已绑定的邮箱</label>
+            <input type="email" id="recoverEmail" autocomplete="email" maxlength="254" required />
+          </div>
+          <div class="input-group">
+            <label for="recoverCode">邮箱验证码</label>
+            <input type="text" id="recoverCode" autocomplete="one-time-code" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" required />
+          </div>
+          <button type="button" class="btn registration-send" id="recoverSendCode">发送验证码</button>
+          <p class="email-code-status" id="recoverCodeStatus" role="status"></p>
+          <div class="input-group">
+            <label for="recoverPassword">新密码</label>
+            <input type="password" id="recoverPassword" autocomplete="new-password" minlength="4" maxlength="20" required />
+          </div>
+          <div class="btn-row"><button type="submit" class="btn btn-gold">重设密码</button></div>
+          <button type="button" class="auth-text-button" id="backToLogin">返回登录</button>
+        </form>
         <div class="auth-form" id="registerForm">
           <p id="registrationUpgrade" hidden><a class="btn btn-gold" id="registrationSecureLink">前往 HTTPS 注册</a></p>
           <div id="registrationFields">
@@ -94,8 +140,8 @@
                 <label for="regCode">邮箱验证码</label>
                 <input type="text" id="regCode" autocomplete="one-time-code" inputmode="numeric" maxlength="6" />
               </div>
-              <button type="button" class="btn" id="regSendCode">发送验证码</button>
-              <p id="regCodeStatus" role="status"></p>
+              <button type="button" class="btn registration-send" id="regSendCode">发送验证码</button>
+              <p class="email-code-status" id="regCodeStatus" role="status"></p>
             </div>
             <div class="input-group">
               <label>用户名</label

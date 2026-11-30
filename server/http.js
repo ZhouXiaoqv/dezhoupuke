@@ -5,6 +5,7 @@
 const http = require('http');
 const path = require('path');
 const fs = require('fs');
+const { requestAddress } = require('./requestOrigin');
 
 const STATIC_DIR = path.resolve(__dirname, '..', 'public');
 const THREE_DIR = path.resolve(__dirname, '..', 'node_modules', 'three');
@@ -23,12 +24,14 @@ const MIME_TYPES = {
 
 let companion = null;
 let registration = { mode: 'password' };
+let registrationCooldown;
 const httpServer = http.createServer((req, res) => {
   if (companion?.(req, res)) return;
   let url = req.url.split('?')[0];
   if (url === '/api/registration' && req.method === 'GET') {
+    const retryAfterMs = registrationCooldown?.(requestAddress(req));
     res.writeHead(200, { 'Content-Type': MIME_TYPES['.json'], 'Cache-Control': 'no-store' });
-    res.end(JSON.stringify(registration));
+    res.end(JSON.stringify({ ...registration, ...(retryAfterMs > 0 ? { retryAfterMs } : {}) }));
     return;
   }
   if (url === '/') url = '/index.html';
@@ -65,8 +68,9 @@ function mountCompanion(handler) {
   companion = handler;
 }
 
-function setRegistrationMode({ mode, origin }) {
+function setRegistrationMode({ mode, origin }, cooldown) {
   registration = { mode, ...(origin ? { origin } : {}) };
+  registrationCooldown = cooldown;
 }
 
 module.exports = { httpServer, STATIC_DIR, mountCompanion, setRegistrationMode };

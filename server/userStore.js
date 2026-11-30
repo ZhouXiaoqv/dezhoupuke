@@ -9,6 +9,7 @@ const crypto = require('crypto');
 const { PET_IDS } = require('./petCatalog');
 const { isAvatarId, defaultAvatar, resolveAvatar } = require('./avatars');
 const { EMOTION_CATALOG, EMOTION_BY_ID, STOCKED_EMOTION_IDS } = require('./emotionCatalog');
+const { normalizeEmail } = require('./emailRegistration');
 const logger = require('./logger');
 
 const DEFAULT_DATA_FILE = path.join(require('./dataDir'), 'users.json');
@@ -570,7 +571,49 @@ class UserStore {
 
   // ===== Registration =====
   hasEmail(email) {
-    return Boolean(email && [...this.users.values()].some(user => user.email === email));
+    email = normalizeEmail(email);
+    return Boolean(email && [...this.users.values()].some(user => normalizeEmail(user.email) === email));
+  }
+
+  recoveryUsername(email) {
+    email = normalizeEmail(email);
+    if (!email) return null;
+    const matches = [...this.users.values()].filter(user => normalizeEmail(user.email) === email);
+    if (matches.length !== 1 || matches[0].disabled || matches[0].role === 'admin') return null;
+    return matches[0].username;
+  }
+
+  emailBindingError(username, email, password) {
+    const user = this.users.get(username);
+    if (!user || user.disabled || user.role === 'admin') return '当前账号无法绑定邮箱';
+    if (normalizeEmail(user.email)) return '当前账号已绑定邮箱';
+    if (!normalizeEmail(email)) return '请输入有效的邮箱地址';
+    if (typeof password !== 'string' || user.passwordHash !== this._hashPassword(password)) return '当前密码不正确';
+    if (this.hasEmail(email)) return '这个邮箱已用于其他账号';
+    return null;
+  }
+
+  bindEmail(username, email, password) {
+    const error = this.emailBindingError(username, email, password);
+    if (error) return { error };
+    const user = this.users.get(username);
+    user.email = normalizeEmail(email);
+    this._save();
+    return { profile: this._sanitize(user) };
+  }
+
+  resetPassword(email, username, password) {
+    if (!username || this.recoveryUsername(email) !== username) return { error: '验证码不正确或已失效' };
+    if (typeof password !== 'string' || password.length < 4 || password.length > 20) {
+      return { error: '新密码须为 4–20 个字符' };
+    }
+    const user = this.users.get(username);
+    user.passwordHash = this._hashPassword(password);
+    if (user.sessionToken) this.tokens.delete(user.sessionToken);
+    user.sessionToken = null;
+    user.sessionIssuedAt = null;
+    this._save();
+    return { username };
   }
 
   register(username, password, email) {
@@ -584,7 +627,11 @@ class UserStore {
     if (this.users.has(username)) {
       return { error: 'Username already registered' };
     }
-    if (this.hasEmail(email)) return { error: '该邮箱已注册' };
+    if (email != null) {
+      email = normalizeEmail(email);
+      if (!email) return { error: '请输入有效的邮箱地址' };
+      if (this.hasEmail(email)) return { error: '这个邮箱已用于其他账号' };
+    }
 
     const user = {
       username,
@@ -1295,6 +1342,7 @@ class UserStore {
     return {
       username: user.username,
       role: user.role || 'player',
+      hasEmail: Boolean(normalizeEmail(user.email)),
       disabled: !!user.disabled,
       createdAt: user.createdAt,
       lastLogin: user.lastLogin,

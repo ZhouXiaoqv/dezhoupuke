@@ -113,11 +113,82 @@ function register(ws, ctx) {
     if (!emailRegistration) return;
     const email = normalizeEmail(data?.email);
     const result = !registrationOriginMatches ? { error: '请从大厅的 HTTPS 地址注册' }
-      : userStore.hasEmail(email) ? { error: '这个邮箱无法注册，请检查地址或联系房主' }
+      : userStore.hasEmail(email) ? { error: '这个邮箱已用于其他账号，可以使用邮箱找回密码' }
       : await emailRegistration.request(email, registrationSource);
     if (result.deliveryFailed) logger.warn('AUTH', 'registration_email_failed', { msg: '注册验证码发送失败' });
     if (ws.readyState !== 1) return;
-    ws.send(JSON.stringify({ type: 'user:registrationCodeResult', data: { sent: !result.error, message: result.error } }));
+    ws.send(JSON.stringify({ type: 'user:registrationCodeResult', data: {
+      sent: !result.error, message: result.error, retryAfterMs: result.retryAfterMs,
+    } }));
+  });
+
+  function emailReply(type, data) {
+    if (ws.readyState === 1) ws.send(JSON.stringify({ type, data }));
+  }
+
+  function emailAccessError() {
+    if (!emailRegistration) return '当前入口未启用邮箱服务';
+    return registrationOriginMatches ? null : '请从大厅的 HTTPS 地址使用邮箱服务';
+  }
+
+  function bindingError(email, password) {
+    const identity = userStore.sessionIdentity(ws._currentUser?.token);
+    if (!identity || identity.name !== ws._currentUser.username) return '请重新登录后绑定邮箱';
+    return userStore.emailBindingError(identity.name, email, password);
+  }
+
+  ws._on('user:requestEmailBindingCode', async (data) => {
+    const email = normalizeEmail(data?.email);
+    const error = emailAccessError() || bindingError(email, data?.password);
+    const result = error ? { error } : await emailRegistration.request(email, registrationSource, {
+      purpose: 'bind', owner: ws._currentUser.username,
+    });
+    if (result.deliveryFailed) logger.warn('AUTH', 'binding_email_failed', { msg: '绑定验证码发送失败' });
+    emailReply('user:emailBindingCodeResult', { sent: !result.error, message: result.error, retryAfterMs: result.retryAfterMs });
+  });
+
+  ws._on('user:bindEmail', (data) => {
+    const email = normalizeEmail(data?.email);
+    const owner = ws._currentUser?.username;
+    const error = emailAccessError() || bindingError(email, data?.password);
+    if (error || !emailRegistration.verify(email, data?.code, 'bind', owner)) {
+      return emailReply('user:emailBindingResult', { message: error || '验证码不正确或已失效' });
+    }
+    const result = userStore.bindEmail(owner, email, data.password);
+    if (result.error) return emailReply('user:emailBindingResult', { message: result.error });
+    emailRegistration.consume(email, 'bind', owner);
+    emailReply('user:emailBindingResult', { profile: result.profile });
+  });
+
+  ws._on('user:requestRecoveryCode', async (data) => {
+    const email = normalizeEmail(data?.email);
+    const error = emailAccessError();
+    const owner = userStore.recoveryUsername(email);
+    const result = error ? { error } : await emailRegistration.request(email, registrationSource, {
+      purpose: 'recover', owner, deliver: Boolean(owner),
+    });
+    if (result.deliveryFailed) logger.warn('AUTH', 'recovery_email_failed', { msg: '找回密码验证码发送失败' });
+    emailReply('user:recoveryCodeResult', {
+      sent: !result.error || result.deliveryFailed === true,
+      message: result.deliveryFailed ? undefined : result.error,
+      retryAfterMs: result.retryAfterMs,
+    });
+  });
+
+  ws._on('user:resetPassword', (data) => {
+    const error = emailAccessError();
+    const email = normalizeEmail(data?.email);
+    const owner = userStore.recoveryUsername(email);
+    if (error || !owner || !emailRegistration.verify(email, data?.code, 'recover', owner)) {
+      return emailReply('user:passwordResetResult', { message: error || '验证码不正确或已失效' });
+    }
+    const result = userStore.resetPassword(email, owner, data?.password);
+    if (result.error) return emailReply('user:passwordResetResult', { message: result.error });
+    emailRegistration.consume(email, 'recover', owner);
+    emailReply('user:passwordResetResult', { username: result.username });
+    for (const connection of wsManager.wss.clients) {
+      if (connection._currentUser?.username === owner) connection.close(1008, 'Password reset');
+    }
   });
 
   ws._on('user:register', (data) => {
