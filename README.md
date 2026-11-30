@@ -19,6 +19,25 @@ npm start
 
 启用《奥丁的盛宴》接入后，登录大厅即可在房间号下方的「其他游戏」点击封面进入。封面来自 [Feuerland Spiele 官方游戏页面](https://www.feuerland-spiele.de/spiele/ein-fest-fuer-odin/)。
 
+### 用 QQ 邮箱发送注册验证码
+
+在新版 QQ 邮箱网页版进入「设置 → 账号与安全 → 安全设置」，开启 IMAP/SMTP 服务，按页面提示完成验证并生成授权码。由部署者在大厅服务的私有环境配置中设置下列值。 [新版菜单路径](https://help.aliyun.com/zh/model-studio/connector/qq-mail) · [腾讯邮箱配置说明](https://cloud.tencent.com/document/product/1270/55456)
+
+```dotenv
+POKER_REGISTRATION_MODE=email
+POKER_REGISTRATION_ORIGIN=https://大厅域名
+POKER_SMTP_HOST=smtp.qq.com
+POKER_SMTP_PORT=465
+POKER_SMTP_USER=发件QQ邮箱@qq.com
+POKER_SMTP_PASSWORD=QQ邮箱生成的SMTP授权码
+```
+
+发件地址默认与 SMTP 登录邮箱相同。可设置 `POKER_REGISTRATION_EMAILS` 为逗号分隔的好友邮箱名单，将新账号注册限于这些邮箱。原有账号继续用用户名和密码登录。新账号验证邮箱后也用用户名和密码登录，账号可同时进入大厅内的扑克和奥丁。
+
+在 PM2 上可令 `POKER_REGISTRATION_CONFIG_FILE` 指向服务账号专用的私有 JSON 文件，文件以相同的环境变量名为键保存注册配置。文件设置优先于进程环境，PM2 只需保存文件路径。HTTPS 由本机回环反向代理终止的部署可设置 `POKER_TRUST_LOCAL_PROXY=1`，代理需覆盖 `X-Forwarded-Proto` 和 `X-Real-IP` 请求头。旧 HTTP 大厅的注册页会给出 HTTPS 注册链接，已有账号可以继续从旧入口登录。
+
+线上从 HTTPS 大厅地址注册，本地测试可以使用回环 HTTP 地址。验证码 10 分钟有效，重发间隔 60 秒，连续 5 次填错后需要重新发送。重启服务后，尚未用掉的验证码需要重新获取。
+
 加注增量达到 500 时，金色光带从行动座位沿桌边绕行。全下触发红金双向光带和独立音效；音效跟随静音开关，开启减少动态效果时桌沿显示静态高亮。
 
 经典牌桌可用右上角的换装按钮更换牌背和宠物。第二版机械牌桌的默认牌背是暖棕斜纹，玩家在大厅装备的其他牌背照常显示。
@@ -136,7 +155,8 @@ dezhoupuke/
 **Client → Server:**
 | 消息类型 | 数据 | 说明 |
 |---------|------|------|
-| `user:register` | `{ username, password }` | 注册 |
+| `user:requestRegistrationCode` | `{ email }` | 请求发送注册验证码（邮箱模式） |
+| `user:register` | `{ username, password, email?, code? }` | 注册。邮箱模式要求邮箱和验证码 |
 | `user:login` | `{ username, password }` | 登录 |
 | `user:tokenLogin` | `{ token }` | Token 登录 |
 | `user:profile` | - | 获取个人资料 |
@@ -168,6 +188,7 @@ dezhoupuke/
 | 消息类型 | 说明 |
 |---------|------|
 | `user:loggedIn.dailyCheckIn` | Optional daily check-in reward payload on the first account login of each day |
+| `user:registrationCodeResult` | 验证码发送结果 |
 | `user:registered` | 注册成功 |
 | `user:loggedIn` | 登录成功 |
 | `user:profile` | 个人资料 |

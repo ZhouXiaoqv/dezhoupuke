@@ -13,6 +13,7 @@
     "test:screenshots": "node tests/run.js screenshots"
   },
   "dependencies": {
+    "nodemailer": "9.1.1",
     "three": "0.184.0",
     "ws": "^8.18.0"
   },

@@ -1,5 +1,6 @@
 const http = require('node:http');
 const { createHmac, randomBytes } = require('node:crypto');
+const { requestOrigin } = require('./requestOrigin');
 
 const sessionAge = 12 * 60 * 60;
 
@@ -52,9 +53,8 @@ function createCompanion(readIdentity, env = process.env) {
       res.end();
       return true;
     }
-    let origin;
-    try { origin = publicOrigin ?? new URL(`http://${req.headers.host}`); }
-    catch { json(res, 400, { error: '请求来源无效' }); return true; }
+    const origin = publicOrigin || requestOrigin(req, env);
+    if (!origin) { json(res, 400, { error: '请求来源无效' }); return true; }
     const cookie = (id, maxAge) => `${cookieName}=${id}; Path=${mount}/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${origin.protocol === 'https:' ? '; Secure' : ''}`;
     if (path === sessionPath) {
       if (req.headers.origin !== origin.origin) {

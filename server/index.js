@@ -5,8 +5,10 @@
 
 const path = require('path');
 const logger = require('./logger');
-const { httpServer, mountCompanion } = require('./http');
+const { httpServer, mountCompanion, setRegistrationMode } = require('./http');
 const { createCompanion } = require('./companion');
+const { createEmailRegistration, emailRegistrationConfig } = require('./emailRegistration');
+const { requestAddress, requestOrigin } = require('./requestOrigin');
 const { WebSocketManager } = require('./ws');
 const { RoomRegistry } = require('./room');
 const { UserStore } = require('./userStore');
@@ -26,6 +28,9 @@ const PORT = process.env.PORT || 3000;
 
 // === Shared state ===
 const userStore = new UserStore();
+const registrationConfig = emailRegistrationConfig(process.env);
+const emailRegistration = createEmailRegistration(registrationConfig);
+setRegistrationMode(registrationConfig);
 mountCompanion(createCompanion(token => userStore.sessionIdentity(token)));
 const catalogStore = new CatalogStore();
 userStore.setCatalogStore(catalogStore);
@@ -99,7 +104,7 @@ function wireStatsReporting(room) {
 }
 
 // === WebSocket connection handler ===
-wsManager.wss.on('connection', (ws) => {
+wsManager.wss.on('connection', (ws, request) => {
   ws._playerId = null;
   ws._currentRoom = null;
   ws._currentUser = null;
@@ -125,6 +130,10 @@ wsManager.wss.on('connection', (ws) => {
     playerSockets: wsManager.playerSockets,
     wireStatsReporting,
     catalogStore,
+    emailRegistration,
+    registrationSource: requestAddress(request),
+    registrationOriginMatches: request.headers.origin === registrationConfig.origin &&
+      requestOrigin(request)?.origin === registrationConfig.origin,
   };
 
   authHandler.register(ws, handlerCtx);

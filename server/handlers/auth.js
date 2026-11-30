@@ -4,10 +4,11 @@
 
 const crypto = require('crypto');
 const { ACHIEVEMENTS, DEFAULT_CARD_BACK } = require('../userStore');
+const { normalizeEmail } = require('../emailRegistration');
 const logger = require('../logger');
 
 function register(ws, ctx) {
-  const { userStore, registry, wsManager, playerSockets } = ctx;
+  const { userStore, registry, wsManager, playerSockets, emailRegistration, registrationSource, registrationOriginMatches } = ctx;
 
   function requireLogin() {
     if (ws._currentUser) return true;
@@ -108,13 +109,31 @@ function register(ws, ctx) {
     ws.send(JSON.stringify({ type: 'error', data: { message: '请先登录账号' } }));
   });
 
+  ws._on('user:requestRegistrationCode', async (data) => {
+    if (!emailRegistration) return;
+    const email = normalizeEmail(data?.email);
+    const result = !registrationOriginMatches ? { error: '请从大厅的 HTTPS 地址注册' }
+      : userStore.hasEmail(email) ? { error: '这个邮箱无法注册，请检查地址或联系房主' }
+      : await emailRegistration.request(email, registrationSource);
+    if (result.deliveryFailed) logger.warn('AUTH', 'registration_email_failed', { msg: '注册验证码发送失败' });
+    if (ws.readyState !== 1) return;
+    ws.send(JSON.stringify({ type: 'user:registrationCodeResult', data: { sent: !result.error, message: result.error } }));
+  });
+
   ws._on('user:register', (data) => {
-    const result = userStore.register(data.username, data.password);
+    const email = emailRegistration && normalizeEmail(data?.email);
+    if (emailRegistration && (!registrationOriginMatches || !emailRegistration.verify(email, data?.code))) {
+      const message = registrationOriginMatches ? '验证码不正确或已失效，请检查后重试' : '请从大厅的 HTTPS 地址注册';
+      ws.send(JSON.stringify({ type: 'user:error', data: { message } }));
+      return;
+    }
+    const result = userStore.register(data?.username, data?.password, email || undefined);
     if (result.error) {
-      logger.warn('AUTH', 'register_fail', { username: data.username, err: result.error });
+      logger.warn('AUTH', 'register_fail', { err: result.error });
       ws.send(JSON.stringify({ type: 'user:error', data: { message: result.error } }));
       return;
     }
+    if (email) emailRegistration.consume(email);
     logger.info('AUTH', 'user_register', { username: result.username, msg: `新用户注册: ${result.username}` });
     finalizeAuthenticatedSession(result, result.token, 'user:registered');
   });

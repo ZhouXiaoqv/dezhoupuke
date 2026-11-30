@@ -22,9 +22,15 @@ const MIME_TYPES = {
 };
 
 let companion = null;
+let registration = { mode: 'password' };
 const httpServer = http.createServer((req, res) => {
   if (companion?.(req, res)) return;
   let url = req.url.split('?')[0];
+  if (url === '/api/registration' && req.method === 'GET') {
+    res.writeHead(200, { 'Content-Type': MIME_TYPES['.json'], 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify(registration));
+    return;
+  }
   if (url === '/') url = '/index.html';
 
   let filePath;
@@ -59,4 +65,8 @@ function mountCompanion(handler) {
   companion = handler;
 }
 
-module.exports = { httpServer, STATIC_DIR, mountCompanion };
+function setRegistrationMode({ mode, origin }) {
+  registration = { mode, ...(origin ? { origin } : {}) };
+}
+
+module.exports = { httpServer, STATIC_DIR, mountCompanion, setRegistrationMode };

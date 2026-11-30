@@ -608,8 +608,58 @@ $("loginBtn").addEventListener("click", async () => {
   }
 });
 
+const registerMode = fetch('/api/registration', { cache: 'no-store' })
+  .then(async response => {
+    if (!response.ok) throw new Error('无法读取注册方式');
+    const { mode, origin } = await response.json();
+    if (mode === 'email' && origin !== location.origin) {
+      const registrationUrl = new URL('/?register=1', origin);
+      if (registrationUrl.protocol !== 'https:') throw new Error('注册链接无效');
+      $('registrationSecureLink').href = registrationUrl.href;
+      $('registrationFields').hidden = true;
+      $('registrationUpgrade').hidden = false;
+      return null;
+    }
+    $('registrationEmail').hidden = mode !== 'email';
+    return mode;
+  }).catch(() => null);
+
+if (new URLSearchParams(location.search).get('register') === '1') {
+  document.querySelector('.auth-tab[data-tab="register"]').click();
+}
+
+const registrationMailButton = $('regSendCode');
+const registrationMailStatus = $('regCodeStatus');
+let registrationMailTimer;
+function setRegistrationMailStatus(message, disabled = false) {
+  clearTimeout(registrationMailTimer);
+  registrationMailButton.disabled = disabled;
+  registrationMailStatus.textContent = message;
+}
+registrationMailButton.addEventListener('click', async () => {
+  const input = $('regEmail');
+  if (!input.value.trim() || !input.validity.valid) return showError('请输入有效的邮箱地址');
+  setRegistrationMailStatus('正在发送…', true);
+  try {
+    if (!Net.connected) await Net.connect(getWsUrl());
+    Net.send('user:requestRegistrationCode', { email: input.value.trim() });
+    registrationMailTimer = setTimeout(() => setRegistrationMailStatus('暂未收到服务器响应，请稍后重试。'), 30_000);
+  } catch {
+    setRegistrationMailStatus('无法连接到服务器');
+  }
+});
+
+Net.on('user:registrationCodeResult', ({ sent, message }) => {
+  if (!sent) return setRegistrationMailStatus(message);
+  const status = '验证码已发送，10 分钟内有效。也可查看垃圾邮件。';
+  setRegistrationMailStatus(status, true);
+  registrationMailTimer = setTimeout(() => setRegistrationMailStatus(status), 60_000);
+});
+
 // Register handler
 $("registerBtn").addEventListener("click", async () => {
+  const mode = await registerMode;
+  if (!mode) return showError('无法读取注册方式，请刷新后重试');
   const username = $("regUser").value.trim();
   const password = $("regPass").value;
   if (!username) {
@@ -620,9 +670,14 @@ $("registerBtn").addEventListener("click", async () => {
     showError("密码至少4个字符");
     return;
   }
+  const email = $('regEmail').value.trim();
+  const code = $('regCode').value.trim();
+  if (mode === 'email' && (!email || !$('regEmail').validity.valid || !/^\d{6}$/.test(code))) {
+    return showError('请填写邮箱和 6 位验证码');
+  }
   try {
     if (!Net.connected) await Net.connect(getWsUrl());
-    Net.send("user:register", { username, password });
+    Net.send("user:register", { username, password, ...(mode === 'email' ? { email, code } : {}) });
   } catch {
     showError("无法连接到服务器");
   }

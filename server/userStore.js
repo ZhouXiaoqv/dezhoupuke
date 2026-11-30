@@ -569,20 +569,26 @@ class UserStore {
   }
 
   // ===== Registration =====
-  register(username, password) {
-    username = (username || '').trim();
+  hasEmail(email) {
+    return Boolean(email && [...this.users.values()].some(user => user.email === email));
+  }
+
+  register(username, password, email) {
+    username = typeof username === 'string' ? username.trim() : '';
     if (!username || username.length < 1 || username.length > 12) {
       return { error: 'Username must be 1-12 characters' };
     }
-    if (!password || password.length < 4) {
+    if (typeof password !== 'string' || password.length < 4) {
       return { error: 'Password must be at least 4 characters' };
     }
     if (this.users.has(username)) {
       return { error: 'Username already registered' };
     }
+    if (this.hasEmail(email)) return { error: '该邮箱已注册' };
 
     const user = {
       username,
+      ...(email ? { email } : {}),
       passwordHash: this._hashPassword(password),
       role: 'player',
       disabled: false,

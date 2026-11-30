@@ -10,6 +10,14 @@ services:
     environment:
       - NODE_ENV=production
       - PORT=3000
+      - POKER_REGISTRATION_MODE
+      - POKER_REGISTRATION_ORIGIN
+      - POKER_REGISTRATION_EMAILS
+      - POKER_SMTP_HOST
+      - POKER_SMTP_PORT
+      - POKER_SMTP_USER
+      - POKER_SMTP_PASSWORD
+      - POKER_SMTP_FROM
 
   nginx:
     image: nginx:alpine

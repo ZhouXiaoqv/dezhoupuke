@@ -83,26 +83,41 @@
           </div>
         </div>
         <div class="auth-form" id="registerForm">
-          <div class="input-group">
-            <label>用户名</label
-            ><input
-              type="text"
-              id="regUser"
-              placeholder="1-12个字符"
-              maxlength="12"
-            />
-          </div>
-          <div class="input-group">
-            <label>密码</label
-            ><input
-              type="password"
-              id="regPass"
-              placeholder="至少4个字符"
-              maxlength="20"
-            />
-          </div>
-          <div class="btn-row">
-            <button class="btn btn-gold" id="registerBtn">注册</button>
+          <p id="registrationUpgrade" hidden><a class="btn btn-gold" id="registrationSecureLink">前往 HTTPS 注册</a></p>
+          <div id="registrationFields">
+            <div id="registrationEmail" hidden>
+              <div class="input-group">
+                <label for="regEmail">邮箱</label>
+                <input type="email" id="regEmail" autocomplete="email" maxlength="254" />
+              </div>
+              <div class="input-group">
+                <label for="regCode">邮箱验证码</label>
+                <input type="text" id="regCode" autocomplete="one-time-code" inputmode="numeric" maxlength="6" />
+              </div>
+              <button type="button" class="btn" id="regSendCode">发送验证码</button>
+              <p id="regCodeStatus" role="status"></p>
+            </div>
+            <div class="input-group">
+              <label>用户名</label
+              ><input
+                type="text"
+                id="regUser"
+                placeholder="1-12个字符"
+                maxlength="12"
+              />
+            </div>
+            <div class="input-group">
+              <label>密码</label
+              ><input
+                type="password"
+                id="regPass"
+                placeholder="至少4个字符"
+                maxlength="20"
+              />
+            </div>
+            <div class="btn-row">
+              <button class="btn btn-gold" id="registerBtn">注册</button>
+            </div>
           </div>
         </div>
       </div>

@@ -5,7 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const groups = {
-  unit: ['unit/test-sidepot-refund', 'unit/test-mechanical-chips', 'unit/test-admin-gift-shop', 'unit/test-emotions', 'integration/test-all-scenarios'],
+  unit: ['unit/test-sidepot-refund', 'unit/test-mechanical-chips', 'unit/test-admin-gift-shop', 'unit/test-emotions', 'unit/test-email-registration', 'integration/test-all-scenarios'],
   network: ['integration/test-admin-ws-smoke', 'integration/test-room', 'integration/test-game-regressions', 'integration/test-turn', 'integration/test-emotions'],
   browser: ['e2e/test-display', 'e2e/test-solo-room', 'e2e/test-emotions', 'e2e/test-mechanical-table'],
   screenshots: ['e2e/test-browser', 'e2e/inspect-game'],
@@ -18,7 +18,7 @@ async function run() {
     if (!Object.hasOwn(groups, suite)) throw Error('Unknown suite: ' + suite);
   }
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'poker-suite-'));
-  const env = { ...process.env, POKER_DATA_DIR: dir, PORT: '0', POKER_HOST: '127.0.0.1' };
+  const env = { ...process.env, POKER_DATA_DIR: dir, PORT: '0', POKER_HOST: '127.0.0.1', POKER_REGISTRATION_MODE: 'password' };
   let server;
   let child;
   const stop = () => { child?.kill(); server?.kill(); };
