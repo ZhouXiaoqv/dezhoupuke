@@ -12,19 +12,27 @@ function json(res, status, data, headers) {
 
 function createCompanion(readIdentity, env = process.env) {
   const odin = createGameProxy(readIdentity, env, '/assets/odin-cover.jpg');
-  const porcelainKey = env.PORCELAIN_UPSTREAM && env.PORCELAIN_BRIDGE_KEY_FILE
-    ? readFileSync(env.PORCELAIN_BRIDGE_KEY_FILE, 'utf8').trim()
-    : env.PORCELAIN_BRIDGE_KEY;
+  function bridgeKey(prefix) {
+    const file = env[`${prefix}_BRIDGE_KEY_FILE`];
+    return env[`${prefix}_UPSTREAM`] && file ? readFileSync(file, 'utf8').trim() : env[`${prefix}_BRIDGE_KEY`];
+  }
   const porcelain = createGameProxy(readIdentity, {
     ...env,
     COMPANION_UPSTREAM: env.PORCELAIN_UPSTREAM,
     COMPANION_PATH: '/porcelain',
     COMPANION_NAME: '御瓷工坊',
-    COMPANION_KEY: porcelainKey,
+    COMPANION_KEY: bridgeKey('PORCELAIN'),
   }, '/assets/porcelain-cover.webp', 'porcelain_session');
-  const games = [odin, porcelain].filter(Boolean);
+  const feya = createGameProxy(readIdentity, {
+    ...env,
+    COMPANION_UPSTREAM: env.FEYA_UPSTREAM,
+    COMPANION_PATH: '/feya',
+    COMPANION_NAME: '菲雅的沼泽',
+    COMPANION_KEY: bridgeKey('FEYA'),
+  }, '/feya/static/hero-4da9a20c95af.webp', 'feya_session', { nativeSeats: true });
+  const games = [odin, porcelain, feya].filter(Boolean);
   if (!games.length) return null;
-  if (odin && porcelain && odin.entry.path === porcelain.entry.path) throw new Error('Duplicate companion game path');
+  if (new Set(games.map(game => game.entry.path)).size !== games.length) throw new Error('Duplicate companion game path');
 
   return (req, res) => {
     if (req.method === 'GET' && req.url?.split('?')[0] === '/api/companions') {
@@ -40,7 +48,7 @@ function createCompanion(readIdentity, env = process.env) {
   };
 }
 
-function createGameProxy(readIdentity, env, cover, cookieName = 'companion_session') {
+function createGameProxy(readIdentity, env, cover, cookieName = 'companion_session', { nativeSeats = false } = {}) {
   if (!env.COMPANION_UPSTREAM) return null;
   const upstream = new URL(env.COMPANION_UPSTREAM);
   const mount = env.COMPANION_PATH;
@@ -112,17 +120,22 @@ function createGameProxy(readIdentity, env, cover, cookieName = 'companion_sessi
     for (const field of ['origin', 'content-type', 'content-length', 'accept', 'last-event-id']) {
       if (req.headers[field]) headers[field] = req.headers[field];
     }
+    const gamePath = path.slice(mount.length);
+    if (nativeSeats && /^\/api\/[0-9a-f]{6}\/(room|events|start|action)$/i.test(gamePath) &&
+        /^Bearer [a-f0-9]{48}$/.test(req.headers.authorization ?? '')) {
+      headers.authorization = req.headers.authorization;
+    }
     if (session.identity) {
       const payload = Buffer.from(JSON.stringify(session.identity)).toString('base64url');
       headers['x-game-identity'] = `${payload}.${createHmac('sha256', secret).update(payload).digest('hex')}`;
     }
     let checkSession;
-    const proxy = http.request(upstream, { method: req.method, path: path.slice(mount.length) + url.search, headers }, incoming => {
+    const proxy = http.request(upstream, { method: req.method, path: (nativeSeats ? path : gamePath) + url.search, headers }, incoming => {
       const responseHeaders = { ...incoming.headers };
       delete responseHeaders['set-cookie'];
       delete responseHeaders.connection;
       res.writeHead(incoming.statusCode, responseHeaders);
-      if (incoming.headers['content-type']?.startsWith('text/event-stream')) {
+      if (!nativeSeats && incoming.headers['content-type']?.startsWith('text/event-stream')) {
         checkSession = setInterval(() => {
           if (!currentSession(req).identity) res.end();
         }, 10_000);

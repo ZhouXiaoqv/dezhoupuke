@@ -253,6 +253,8 @@ dezhoupuke/
 
 ## 部署
 
+《菲雅的沼泽》从「其他游戏」进入，也可直接打开 `/feya/` 的邀请或单人入口。主大厅设置 `FEYA_UPSTREAM=http://127.0.0.1:4186` 和 `FEYA_BRIDGE_KEY_FILE`。菲雅独立服务设置 `FEYA_BASE=/feya` 和版本目录外的 `FEYA_DATA_DIR`。房间仍使用菲雅自己的席位凭证。
+
 ### 本地开发
 
 ```bash

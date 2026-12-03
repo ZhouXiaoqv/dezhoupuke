@@ -57,6 +57,7 @@ User data stored in `data/users.json`, including account profile, stats, achieve
 
 ## Conventions
 
+- Feya uses `FEYA_UPSTREAM` and `FEYA_BRIDGE_KEY_FILE` for the `/feya/` entry. The proxy preserves its path prefix and forwards its native seat credentials for room operations. Lobby entry uses the normal session handoff, while direct invitations and local solo use Feya's own access model. Its production service and room data are published independently of the poker repository.
 - Production deployment for this project targets only the main `poker-online` instance. The independently maintained listener on port 4000 is outside this project's deploy, restart, and configuration scope.
 - Avatars are either one of fifteen illustration IDs (`public/assets/avatars/<id>.webp`, 256 × 256) or one of the 18 classic emoji. The original SVG files are archived alongside the WebP assets. Both ID lists live in `server/avatars.js` and `public/js/ui.js`. `user:setAvatar` accepts only those values. Render avatars with `renderAvatar(el, value)`. Unset or legacy `"A"` avatars resolve to a stable default from the first nine illustration IDs, and bots use `crt-mech`.
 - Seated classic players can change card backs and pets from the table console. Mechanical players equip card backs in the lobby before play. The mechanical console omits the outfit button, and `user:setCardBack` rejects changes during play and the settlement receipt.
